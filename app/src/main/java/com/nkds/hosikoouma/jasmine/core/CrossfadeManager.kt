@@ -5,6 +5,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.nkds.hosikoouma.jasmine.CrossfadeAudioProcessor
+import com.nkds.hosikoouma.jasmine.core.utils.PlaybackOrder
 import kotlinx.coroutines.*
 
 class CrossfadeManager(
@@ -103,8 +104,6 @@ class CrossfadeManager(
             return
         }
 
-        val allItems = List(oldPlayer.mediaItemCount) { oldPlayer.getMediaItemAt(it) }
-
         serviceScope.launch {
             delay(150) // Стабилизация
 
@@ -114,10 +113,29 @@ class CrossfadeManager(
             }
 
             withContext(Dispatchers.Main) {
+                // The queue may have changed during stabilization. Transfer one current
+                // snapshot, including its shuffle order, instead of generating a new order.
+                val repeatMode = oldPlayer.repeatMode
+                val shuffleMode = oldPlayer.shuffleModeEnabled
+                val targetIndex = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                    oldPlayer.currentMediaItemIndex
+                } else oldPlayer.nextMediaItemIndex
+                if (targetIndex == C.INDEX_UNSET) {
+                    isCrossfading = false
+                    return@withContext
+                }
+                val timeline = oldPlayer.currentTimeline
+                val window = androidx.media3.common.Timeline.Window()
+                val allItems = List(timeline.windowCount) { timeline.getWindow(it, window).mediaItem }
+                val order = PlaybackOrder.indices(timeline, shuffleMode)
                 nextProcessor.setVolumeScale(0f)
-                nextPlayer.setMediaItems(allItems, nextIndex, 0L)
-                nextPlayer.shuffleModeEnabled = currentShuffleMode
-                nextPlayer.repeatMode = currentRepeatMode
+                nextPlayer.setMediaItems(allItems, targetIndex, 0L)
+                if (nextPlayer is QueuePlayer) {
+                    nextPlayer.restorePlaybackOrder(shuffleMode, order)
+                } else {
+                    nextPlayer.shuffleModeEnabled = shuffleMode
+                }
+                nextPlayer.repeatMode = repeatMode
                 nextPlayer.prepare()
 
                 currentPlayer = nextPlayer

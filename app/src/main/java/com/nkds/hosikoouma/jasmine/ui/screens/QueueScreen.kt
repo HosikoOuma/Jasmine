@@ -46,7 +46,7 @@ fun QueueScreen(
         onMoveTrack = viewModel::moveTrack,
         onRemoveFromQueue = viewModel::removeFromQueue,
         onAddToQueue = { viewModel.addToQueue(it, showToast = true) },
-        onSkipToItem = viewModel::skipToQueueItem
+        onSkipToItem = viewModel::skipToQueueTrack
     )
 }
 
@@ -56,25 +56,28 @@ fun QueueContent(
     currentTrack: Track?,
     isPlaying: Boolean,
     onClose: () -> Unit,
-    onMoveTrack: (Int, Int) -> Unit,
+    onMoveTrack: (Track, Track) -> Unit,
     onRemoveFromQueue: (Track) -> Unit,
     onAddToQueue: (Track) -> Unit,
-    onSkipToItem: (Int) -> Unit
+    onSkipToItem: (Track) -> Unit
 ) {
     val currentIndex by remember(playlist, currentTrack) {
         derivedStateOf { playlist.indexOfFirst { it.uid == currentTrack?.uid } }
     }
     
     // Локальный список для мгновенного перемещения без лагов
-    var localUpNext by remember(playlist, currentIndex) {
-        mutableStateOf(
+    val localUpNext = remember(playlist, currentIndex) {
+        (
             if (currentIndex != -1 && currentIndex < playlist.size - 1) {
                 playlist.subList(currentIndex + 1, playlist.size)
             } else if (currentIndex == -1 && playlist.isNotEmpty()) {
                 playlist // Если текущий трек не найден в списке (например, радио), показываем всё
             } else emptyList()
-        )
+        ).toMutableStateList()
     }
+    var dragFromIndex by remember(playlist, currentIndex) { mutableStateOf<Int?>(null) }
+    var dragToIndex by remember(playlist, currentIndex) { mutableStateOf<Int?>(null) }
+    var dragOriginalOrder by remember(playlist, currentIndex) { mutableStateOf<List<Track>?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
@@ -99,12 +102,12 @@ fun QueueContent(
             }
 
             val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
-                localUpNext = localUpNext.toMutableList().apply {
-                    add(to.index, removeAt(from.index))
+                if (dragFromIndex == null) {
+                    dragFromIndex = from.index
+                    dragOriginalOrder = localUpNext.toList()
                 }
-                val actualFrom = from.index + currentIndex + 1
-                val actualTo = to.index + currentIndex + 1
-                onMoveTrack(actualFrom, actualTo)
+                dragToIndex = to.index
+                localUpNext.add(to.index, localUpNext.removeAt(from.index))
             }
 
             LazyColumn(
@@ -127,12 +130,24 @@ fun QueueContent(
                                     if (track.isManual) onRemoveFromQueue(track)
                                     else onAddToQueue(track)
                                 },
-                                onClick = { onSkipToItem(index + currentIndex + 1) },
+                                onClick = { onSkipToItem(track) },
                                 trailingContent = {
                                     Icon(
                                         Icons.Default.DragHandle, null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                        modifier = Modifier.size(28.dp).draggableHandle()
+                                        modifier = Modifier.size(28.dp).draggableHandle(
+                                            onDragStopped = {
+                                                val from = dragFromIndex
+                                                val to = dragToIndex
+                                                val originalOrder = dragOriginalOrder
+                                                dragFromIndex = null
+                                                dragToIndex = null
+                                                dragOriginalOrder = null
+                                                if (from != null && to != null && from != to && originalOrder != null) {
+                                                    onMoveTrack(originalOrder[from], originalOrder[to])
+                                                }
+                                            }
+                                        )
                                     )
                                 }
                             )

@@ -19,11 +19,13 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.nkds.hosikoouma.jasmine.PlaybackService
-import com.nkds.hosikoouma.jasmine.core.utils.QueueUtils
+import com.nkds.hosikoouma.jasmine.core.QueuePlayer
+import com.nkds.hosikoouma.jasmine.core.utils.PlaybackOrder
 import com.nkds.hosikoouma.jasmine.data.*
 import com.nkds.hosikoouma.jasmine.data.telegram.TelegramStreamProxy
 import com.nkds.hosikoouma.jasmine.datamodels.Lyrics
@@ -35,6 +37,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -47,6 +50,7 @@ import java.io.File
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.absoluteValue
+import kotlin.random.Random
 
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
@@ -148,7 +152,9 @@ class PlayerViewModel @Inject constructor(
     private var progressJob: Job? = null
     private var lyricsJob: Job? = null
     private var lastLoadedTrackId: String? = null
-    private var originalTrackList: List<Track> = emptyList()
+    private var playlistIndexByUid: Map<String, Int> = emptyMap()
+    private var playlistTrackByUid: Map<String, Track> = emptyMap()
+    private var playlistItemByUid: Map<String, MediaItem> = emptyMap()
 
     private val placeholderArtwork: ByteArray by lazy {
         val size = 512
@@ -226,6 +232,7 @@ class PlayerViewModel @Inject constructor(
     private fun setupController() {
         val controller = controller ?: return
         _repeatMode.value = controller.repeatMode
+        _shuffleModeEnabled.value = controller.shuffleModeEnabled
         _playbackSpeed.value = controller.playbackParameters.speed
         _playbackPitch.value = controller.playbackParameters.pitch
         _isPlaying.value = controller.isPlaying
@@ -238,12 +245,24 @@ class PlayerViewModel @Inject constructor(
         if (controller.isPlaying) startProgressUpdate()
 
         controller.addListener(object : Player.Listener {
+            private var playlistChanged = false
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 updateCurrentTrack(mediaItem)
             }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-                updatePlaylist()
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) playlistChanged = true
                 updateCurrentTrack(controller.currentMediaItem)
+            }
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                _shuffleModeEnabled.value = shuffleModeEnabled
+                playlistChanged = true
+            }
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (playlistChanged) {
+                    playlistChanged = false
+                    updatePlaylist()
+                }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
@@ -307,9 +326,9 @@ class PlayerViewModel @Inject constructor(
             parseRadioMetadata(mediaItem.mediaMetadata)
         } else {
             val uid = mediaItem.mediaId
-            val trackFromMedia = mediaToTrack(mediaItem).copy(uid = uid)
+            val trackFromMedia = mediaToTrack(mediaItem)
             
-            val trackFromPlaylist = _playlist.value.find { it.uid == uid }
+            val trackFromPlaylist = playlistTrackByUid[uid]
             val newTrack = if (trackFromMedia.title == "Unknown" && trackFromPlaylist != null) trackFromPlaylist else trackFromMedia
 
             val isDataImproved = (_currentTrack.value?.title == "Unknown" || _currentTrack.value?.title == null) && newTrack.title != "Unknown"
@@ -350,35 +369,81 @@ class PlayerViewModel @Inject constructor(
     private var updatePlaylistJob: Job? = null
     private fun updatePlaylist() {
         val controller = controller ?: return
-        val mediaItemsWithUids = mutableListOf<Pair<MediaItem, String>>()
+        // Only snapshot immutable state here. Debounce before traversing a large queue.
         val timeline = controller.currentTimeline
-        
-        if (timeline.isEmpty) {
-            for (i in 0 until controller.mediaItemCount) {
-                val item = controller.getMediaItemAt(i)
-                mediaItemsWithUids.add(item to item.mediaId)
-            }
-        } else {
-            val window = Timeline.Window()
-            for (i in 0 until timeline.windowCount) {
-                timeline.getWindow(i, window)
-                window.mediaItem?.let { mediaItemsWithUids.add(it to it.mediaId) }
-            }
-        }
-        
+        val shuffle = controller.shuffleModeEnabled
         updatePlaylistJob?.cancel()
-        updatePlaylistJob = viewModelScope.launch(Dispatchers.Default) {
-            val items = mediaItemsWithUids.map { (item, uid) -> mediaToTrack(item).copy(uid = uid) }
-            if (_playlist.value != items) {
-                _playlist.value = items
-                if (!_shuffleModeEnabled.value) {
-                    originalTrackList = items
+        updatePlaylistJob = viewModelScope.launch {
+            delay(40)
+            val previousTracks = playlistTrackByUid
+            val previousItems = playlistItemByUid
+            val snapshot = withContext(Dispatchers.Default) {
+                val order = PlaybackOrder.indices(timeline, shuffle)
+                val window = Timeline.Window()
+                val tracks = ArrayList<Track>(order.size)
+                val indices = HashMap<String, Int>(order.size)
+                val tracksByUid = HashMap<String, Track>(order.size)
+                val itemsByUid = HashMap<String, MediaItem>(order.size)
+                for (index in order) {
+                    ensureActive()
+                    val item = timeline.getWindow(index, window).mediaItem
+                    val uid = item.mediaId
+                    val track = previousTracks[uid]?.takeIf { previousItems[uid] === item }
+                        ?: mediaToTrack(item)
+                    tracks.add(track)
+                    indices[uid] = index
+                    tracksByUid[uid] = track
+                    itemsByUid[uid] = item
                 }
-                withContext(Dispatchers.Main) {
-                    updateCurrentTrack(controller.currentMediaItem)
-                }
+                PlaylistSnapshot(tracks, indices, tracksByUid, itemsByUid)
+            }
+            playlistIndexByUid = snapshot.indices
+            playlistTrackByUid = snapshot.tracksByUid
+            playlistItemByUid = snapshot.itemsByUid
+            // StateFlow's list equality check may also be linear.
+            withContext(Dispatchers.Default) {
+                _playlist.value = snapshot.tracks
+            }
+            updateCurrentTrack(controller.currentMediaItem)
+        }
+    }
+
+    private data class PlaylistSnapshot(
+        val tracks: List<Track>,
+        val indices: Map<String, Int>,
+        val tracksByUid: Map<String, Track>,
+        val itemsByUid: Map<String, MediaItem>
+    )
+
+    private fun mediaItemIndex(controller: MediaController, uid: String): Int {
+        playlistIndexByUid[uid]?.let { index ->
+            if (index < controller.mediaItemCount && controller.getMediaItemAt(index).mediaId == uid) {
+                return index
             }
         }
+        // A queue edit can arrive before the debounced snapshot is published.
+        for (index in 0 until controller.mediaItemCount) {
+            if (controller.getMediaItemAt(index).mediaId == uid) return index
+        }
+        return -1
+    }
+
+    private fun queueInsertionIndex(controller: MediaController): Int {
+        if (controller.shuffleModeEnabled) return controller.mediaItemCount
+        var index = controller.currentMediaItemIndex + 1
+        while (index < controller.mediaItemCount &&
+            controller.getMediaItemAt(index).mediaMetadata.extras?.getBoolean("isManual") == true) {
+            index++
+        }
+        return index
+    }
+
+    private fun clearPlaylistSnapshot() {
+        updatePlaylistJob?.cancel()
+        playlistIndexByUid = emptyMap()
+        playlistTrackByUid = emptyMap()
+        playlistItemByUid = emptyMap()
+        _playlist.value = emptyList()
     }
 
     private fun mediaToTrack(mediaItem: MediaItem): Track {
@@ -403,7 +468,8 @@ class PlayerViewModel @Inject constructor(
             contentUri = originalUri,
             albumArtUri = mediaItem.mediaMetadata.artworkUri,
             path = extras?.getString("path") ?: "",
-            isManual = extras?.getBoolean("isManual") ?: false
+            isManual = extras?.getBoolean("isManual") ?: false,
+            uid = mediaItem.mediaId
         )
     }
 
@@ -424,17 +490,15 @@ class PlayerViewModel @Inject constructor(
 
     fun playTracks(tracks: List<Track>, startIndex: Int, sourceName: String? = null) {
         val controller = controller ?: return
+        if (tracks.isEmpty()) return
         _isRadioMode.value = false
         _currentSource.value = sourceName
         viewModelScope.launch(Dispatchers.Default) {
             val mediaItems = tracks.map { createMediaItem(it, sourceName = sourceName) }
-            val tracksWithUids = tracks.zip(mediaItems).map { (t, m) -> t.copy(uid = m.mediaId) }
             val savedRepeatMode = settingsRepository.repeatMode.first()
             withContext(Dispatchers.Main) {
-                originalTrackList = tracksWithUids
-                controller.setMediaItems(mediaItems, startIndex, 0L)
                 controller.shuffleModeEnabled = false
-                _shuffleModeEnabled.value = false
+                controller.setMediaItems(mediaItems, startIndex, 0L)
                 controller.repeatMode = savedRepeatMode
                 controller.prepare()
                 controller.play()
@@ -464,8 +528,8 @@ class PlayerViewModel @Inject constructor(
             }
             val startIndex = allStations.indexOfFirst { it.id == targetStation.id }.coerceAtLeast(0)
             withContext(Dispatchers.Main) {
-                controller.setMediaItems(mediaItems, startIndex, 0L)
                 controller.shuffleModeEnabled = false
+                controller.setMediaItems(mediaItems, startIndex, 0L)
                 controller.repeatMode = Player.REPEAT_MODE_ALL
                 controller.prepare()
                 controller.play()
@@ -475,18 +539,17 @@ class PlayerViewModel @Inject constructor(
 
     fun shuffleAndPlay(tracks: List<Track>, sourceName: String? = null) {
         val controller = controller ?: return
+        if (tracks.isEmpty()) return
         _isRadioMode.value = false
         _currentSource.value = sourceName
         viewModelScope.launch(Dispatchers.Default) {
-            val shuffled = QueueUtils.fisherYatesCopy(tracks)
-            val mediaItems = shuffled.map { createMediaItem(it, sourceName = sourceName) }
-            val tracksWithUids = shuffled.zip(mediaItems).map { (t, m) -> t.copy(uid = m.mediaId) }
+            val mediaItems = tracks.map { createMediaItem(it, sourceName = sourceName) }
+            val startIndex = Random.nextInt(mediaItems.size)
             val savedRepeatMode = settingsRepository.repeatMode.first()
             withContext(Dispatchers.Main) {
-                originalTrackList = tracksWithUids
-                controller.setMediaItems(mediaItems, 0, 0L)
                 controller.shuffleModeEnabled = false
-                _shuffleModeEnabled.value = true
+                controller.setMediaItems(mediaItems, startIndex, 0L)
+                controller.shuffleModeEnabled = true
                 controller.repeatMode = savedRepeatMode
                 controller.prepare()
                 controller.play()
@@ -543,13 +606,11 @@ class PlayerViewModel @Inject constructor(
     fun addToQueue(track: Track, showToast: Boolean = false) {
         val controller = controller ?: return
         if (_isRadioMode.value || controller.currentMediaItemIndex == -1) return
-        var insertPos = controller.currentMediaItemIndex + 1
-        val currentList = _playlist.value
-        while (insertPos < currentList.size && currentList[insertPos].isManual) { insertPos++ }
         viewModelScope.launch(Dispatchers.Default) {
             val mediaItem = createMediaItem(track, isManual = true, sourceName = _currentSource.value)
             withContext(Dispatchers.Main) { 
-                controller.addMediaItem(insertPos, mediaItem) 
+                if (_isRadioMode.value || controller.currentMediaItemIndex == -1) return@withContext
+                controller.addMediaItem(queueInsertionIndex(controller), mediaItem)
                 if (showToast) {
                     _appToast.value = ToastData(track, ToastType.ADDED)
                 }
@@ -560,13 +621,11 @@ class PlayerViewModel @Inject constructor(
     fun addTracksToQueue(tracks: List<Track>) {
         val controller = controller ?: return
         if (_isRadioMode.value || controller.currentMediaItemIndex == -1) return
-        var insertPos = controller.currentMediaItemIndex + 1
-        val currentList = _playlist.value
-        while (insertPos < currentList.size && currentList[insertPos].isManual) { insertPos++ }
         viewModelScope.launch(Dispatchers.Default) {
             val mediaItems = tracks.map { createMediaItem(it, isManual = true, sourceName = _currentSource.value) }
             withContext(Dispatchers.Main) { 
-                controller.addMediaItems(insertPos, mediaItems) 
+                if (_isRadioMode.value || controller.currentMediaItemIndex == -1) return@withContext
+                controller.addMediaItems(queueInsertionIndex(controller), mediaItems)
                 if (tracks.isNotEmpty()) {
                     _appToast.value = ToastData(tracks.first(), ToastType.ADDED)
                 }
@@ -583,9 +642,10 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun removeFromQueue(track: Track) {
-        val index = _playlist.value.indexOfFirst { it.uid == track.uid }
+        val controller = controller ?: return
+        val index = mediaItemIndex(controller, track.uid)
         if (index != -1) {
-            controller?.removeMediaItem(index)
+            controller.removeMediaItem(index)
             _appToast.value = ToastData(track, ToastType.REMOVED)
         }
     }
@@ -596,17 +656,15 @@ class PlayerViewModel @Inject constructor(
             it.clearMediaItems()
         }
         resetCurrentTrackState()
-        _playlist.value = emptyList()
-        originalTrackList = emptyList()
+        clearPlaylistSnapshot()
     }
 
     fun prepareForDeletion(tracksToDelete: List<Track>) {
         val controller = controller ?: return
-        val currentPlaylist = _playlist.value
-        val indicesToRemove = tracksToDelete.mapNotNull { toDelete ->
-            val idx = currentPlaylist.indexOfFirst { it.id == toDelete.id }
-            if (idx != -1) idx else null
-        }.distinct().sortedDescending()
+        val idsToDelete = tracksToDelete.mapTo(HashSet()) { it.id }
+        val indicesToRemove = (controller.mediaItemCount - 1 downTo 0).filter { index ->
+            mediaIdToLong(mediaIdToIdString(controller.getMediaItemAt(index).mediaId)) in idsToDelete
+        }
         if (indicesToRemove.isEmpty()) return
         val isCurrentPlayingDeleted = tracksToDelete.any { it.id == _currentTrack.value?.id }
         if (isCurrentPlayingDeleted && controller.mediaItemCount > 1) {
@@ -616,8 +674,26 @@ class PlayerViewModel @Inject constructor(
         indicesToRemove.forEach { controller.removeMediaItem(it) }
     }
 
-    fun moveTrack(fromIndex: Int, toIndex: Int) { controller?.moveMediaItem(fromIndex, toIndex) }
-    fun skipToQueueItem(index: Int) { controller?.seekTo(index, 0L) }
+    fun moveTrack(from: Track, to: Track) {
+        val controller = controller ?: return
+        if (from.uid == to.uid) return
+        controller.sendCustomCommand(
+            SessionCommand(QueuePlayer.MOVE_QUEUE_ITEM, Bundle.EMPTY),
+            Bundle().apply {
+                putString(QueuePlayer.FROM_UID, from.uid)
+                putString(QueuePlayer.TO_UID, to.uid)
+            }
+        )
+    }
+    fun skipToQueueItem(index: Int) {
+        val track = _playlist.value.getOrNull(index) ?: return
+        skipToQueueTrack(track)
+    }
+    fun skipToQueueTrack(track: Track) {
+        val controller = controller ?: return
+        val mediaIndex = mediaItemIndex(controller, track.uid)
+        if (mediaIndex != -1) controller.seekTo(mediaIndex, 0L)
+    }
     fun togglePlayPause() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun seekTo(position: Long) { controller?.seekTo(position); _progress.value = position }
     fun setSystemVolume(vol: Float) { viewModelScope.launch(Dispatchers.IO) { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (vol * audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).toInt(), 0); _systemVolume.value = vol } }
@@ -628,40 +704,8 @@ class PlayerViewModel @Inject constructor(
 
     fun toggleShuffle() {
         val controller = controller ?: return
-        if (_isRadioMode.value || _playlist.value.isEmpty()) return
-        
-        val willEnable = !_shuffleModeEnabled.value
-        val currentTracks = _playlist.value
-        val currentTrack = _currentTrack.value ?: return
-        val currentPos = controller.currentPosition
-        
-        viewModelScope.launch(Dispatchers.Default) {
-            val newList: List<Track>
-            
-            if (willEnable) {
-                originalTrackList = currentTracks
-                val currentIndex = currentTracks.indexOfFirst { it.uid == currentTrack.uid }.coerceAtLeast(0)
-                newList = QueueUtils.buildAnchoredShuffleQueueSuspending(currentTracks, currentIndex, startAtZero = true)
-            } else {
-                if (originalTrackList.isNotEmpty()) {
-                    newList = originalTrackList
-                } else {
-                    withContext(Dispatchers.Main) { _shuffleModeEnabled.value = false }
-                    return@launch
-                }
-            }
-            
-            val newIndex = newList.indexOfFirst { it.uid == currentTrack.uid }.coerceAtLeast(0)
-            val mediaItems = newList.map { track -> 
-                createMediaItem(track, track.isManual, existingUid = track.uid, sourceName = _currentSource.value) 
-            }
-            
-            withContext(Dispatchers.Main) {
-                controller.setMediaItems(mediaItems, newIndex, currentPos)
-                _shuffleModeEnabled.value = willEnable
-                controller.shuffleModeEnabled = false
-            }
-        }
+        if (_isRadioMode.value || controller.mediaItemCount == 0) return
+        controller.shuffleModeEnabled = !controller.shuffleModeEnabled
     }
 
     fun toggleRepeatMode() { controller?.let { it.repeatMode = when (it.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF } } }

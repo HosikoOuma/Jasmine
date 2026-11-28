@@ -20,7 +20,10 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.nkds.hosikoouma.jasmine.core.CrossfadeManager
+import com.nkds.hosikoouma.jasmine.core.QueuePlayer
 import com.nkds.hosikoouma.jasmine.data.PlaylistDao
 import com.nkds.hosikoouma.jasmine.data.QueueTrackEntity
 import com.nkds.hosikoouma.jasmine.data.SettingsRepository
@@ -156,7 +159,8 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-                if (forwardingPlayer == crossfadeManager.getCurrentPlayer()) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED &&
+                    forwardingPlayer == crossfadeManager.getCurrentPlayer()) {
                     saveQueueJob?.cancel()
                     saveQueueJob = serviceScope.launch {
                         delay(500)
@@ -225,17 +229,19 @@ class PlaybackService : MediaSessionService() {
                     val shuffleEnabled = settingsRepository.shuffleModeEnabled.first()
                     val repeatMode = settingsRepository.repeatMode.first()
                     
-                    val mediaItems = queueEntities.map { entityToMediaItem(it) }
+                    val mediaItems = withContext(Dispatchers.Default) {
+                        queueEntities.map { entityToMediaItem(it) }
+                    }
                     withContext(Dispatchers.Main) {
                         val index = if (lastIndex in mediaItems.indices) lastIndex else 0
                         
                         // Сначала устанавливаем режимы
-                        playerA.shuffleModeEnabled = shuffleEnabled
+                        playerA.shuffleModeEnabled = false
                         playerA.repeatMode = repeatMode
-                        playerB.shuffleModeEnabled = shuffleEnabled
                         playerB.repeatMode = repeatMode
                         
                         playerA.setMediaItems(mediaItems, index, lastPos)
+                        playerA.shuffleModeEnabled = shuffleEnabled
                         playerA.prepare()
                     }
                 }
@@ -264,10 +270,16 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun saveQueueToDb(player: Player) {
-        val items = List(player.mediaItemCount) { player.getMediaItemAt(it) }
-        serviceScope.launch(Dispatchers.IO) { 
-            playlistDao.updateQueue(items.mapIndexed { i, m -> mediaItemToEntity(m, i) }) 
+    private suspend fun saveQueueToDb(player: Player) {
+        // Timeline is an immutable snapshot; only acquiring it needs the player thread.
+        val timeline = player.currentTimeline
+        withContext(Dispatchers.IO) {
+            val window = Timeline.Window()
+            val entities = List(timeline.windowCount) { index ->
+                ensureActive()
+                mediaItemToEntity(timeline.getWindow(index, window).mediaItem, index)
+            }
+            playlistDao.updateQueue(entities)
         }
     }
 
@@ -452,7 +464,26 @@ class PlaybackService : MediaSessionService() {
                 .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM).add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                 .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM).add(Player.COMMAND_SEEK_TO_MEDIA_ITEM)
                 .add(Player.COMMAND_SET_REPEAT_MODE).add(Player.COMMAND_SET_SHUFFLE_MODE).build()
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(s).setAvailablePlayerCommands(pCmds).build()
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(SessionCommand(QueuePlayer.MOVE_QUEUE_ITEM, android.os.Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(s)
+                .setAvailablePlayerCommands(pCmds)
+                .setAvailableSessionCommands(sessionCommands)
+                .build()
+        }
+
+        override fun onCustomCommand(s: MediaSession, c: MediaSession.ControllerInfo, command: SessionCommand, args: android.os.Bundle): ListenableFuture<SessionResult> {
+            if (command.customAction != QueuePlayer.MOVE_QUEUE_ITEM) {
+                return super.onCustomCommand(s, c, command, args)
+            }
+            val fromUid = args.getString(QueuePlayer.FROM_UID)
+            val toUid = args.getString(QueuePlayer.TO_UID)
+            val moved = fromUid != null && toUid != null &&
+                (s.player as? QueuePlayer)?.moveQueueItem(fromUid, toUid) == true
+            return Futures.immediateFuture(SessionResult(
+                if (moved) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_BAD_VALUE
+            ))
         }
 
         override fun onPlaybackResumption(s: MediaSession, c: MediaSession.ControllerInfo): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
@@ -479,7 +510,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private inner class ResumingForwardingPlayer(player: Player) : ForwardingPlayer(player) {
+    private inner class ResumingForwardingPlayer(player: ExoPlayer) : QueuePlayer(player) {
         override fun play() {
             handleFocusOnPlay()
             super.play()
