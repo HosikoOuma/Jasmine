@@ -2,6 +2,7 @@ package com.nkds.hosikoouma.jasmine.core
 
 import com.nkds.hosikoouma.jasmine.data.LyricsRepository
 import com.nkds.hosikoouma.jasmine.data.LyricsHelper
+import com.nkds.hosikoouma.jasmine.data.LrcLibWordSyncParser
 import com.nkds.hosikoouma.jasmine.datamodels.Lyrics
 import com.nkds.hosikoouma.jasmine.datamodels.LyricsLine
 import com.nkds.hosikoouma.jasmine.datamodels.Track
@@ -34,7 +35,12 @@ class LyricsLoader(private val lyricsRepository: LyricsRepository) {
         .stateIn(scope, SharingStarted.Lazily, null)
 
     val syncedRemoteLyrics: StateFlow<List<LyricsLine>?> = _remoteLyrics
-        .map { withContext(Dispatchers.Default) { LyricsHelper.parseLrc(it?.syncedLyrics) } }
+        .map { lyrics ->
+            withContext(Dispatchers.Default) {
+                LrcLibWordSyncParser.parse(lyrics?.lyricsFile)
+                    ?: LyricsHelper.parseLrc(lyrics?.syncedLyrics)
+            }
+        }
         .stateIn(scope, SharingStarted.Lazily, null)
 
     fun loadLyrics(track: Track?, viewModelScope: CoroutineScope) {

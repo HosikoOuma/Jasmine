@@ -52,14 +52,9 @@ class LyricsRepository @Inject constructor(
         
         // 1. Проверяем кэш
         val cached = lyricsDao.getLyrics(cacheId)
-        if (cached != null) {
+        if (cached != null && cached.wordSyncChecked) {
             Log.d("LyricsRepository", "Found cached lyrics for ${track.title}")
-            return@withContext Lyrics(
-                plainLyrics = cached.plainLyrics,
-                syncedLyrics = cached.syncedLyrics,
-                name = track.title,
-                artistName = track.artist
-            )
+            return@withContext cached.toLyrics(track)
         }
 
         try {
@@ -74,7 +69,8 @@ class LyricsRepository @Inject constructor(
             if (result == null) {
                 // Fallback поиск (SEARCH)
                 val searchResults = lrcLibService.searchLyrics("${track.artist} ${track.title}")
-                result = searchResults.firstOrNull { it.syncedLyrics != null || it.plainLyrics != null }
+                result = searchResults.firstOrNull { it.hasWordSync && !it.lyricsFile.isNullOrBlank() }
+                    ?: searchResults.firstOrNull { it.syncedLyrics != null || it.plainLyrics != null }
             }
 
             // 3. Сохраняем в кэш
@@ -83,15 +79,26 @@ class LyricsRepository @Inject constructor(
                     LyricsCacheEntity(
                         trackId = cacheId,
                         plainLyrics = result.plainLyrics,
-                        syncedLyrics = result.syncedLyrics
+                        syncedLyrics = result.syncedLyrics,
+                        lyricsFile = result.lyricsFile,
+                        wordSyncChecked = true
                     )
                 )
             }
-            return@withContext result
+            return@withContext result ?: cached?.toLyrics(track)
 
         } catch (e: Exception) {
             Log.e("LyricsRepository", "Error fetching/caching lyrics", e)
         }
-        null
+        cached?.toLyrics(track)
     }
+
+    private fun LyricsCacheEntity.toLyrics(track: Track) = Lyrics(
+        plainLyrics = plainLyrics,
+        syncedLyrics = syncedLyrics,
+        hasWordSync = !lyricsFile.isNullOrBlank(),
+        lyricsFile = lyricsFile,
+        name = track.title,
+        artistName = track.artist
+    )
 }

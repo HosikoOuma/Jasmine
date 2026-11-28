@@ -33,7 +33,7 @@ object DatabaseModule {
             context,
             LyricsDatabase::class.java,
             "lyrics_database"
-        ).build()
+        ).addMigrations(LyricsDatabase.MIGRATION_1_2).build()
     }
 
     @Provides

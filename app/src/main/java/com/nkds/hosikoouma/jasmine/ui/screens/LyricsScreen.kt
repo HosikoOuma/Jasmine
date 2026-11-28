@@ -21,18 +21,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nkds.hosikoouma.jasmine.R
 import com.nkds.hosikoouma.jasmine.datamodels.LyricsLine
@@ -46,6 +60,7 @@ data class LyricsUiState(
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
     val progress: Long = 0,
+    val playbackSpeed: Float = 1f,
     val localLyrics: String? = null,
     val remotePlainLyrics: String? = null,
     val syncedLocal: List<LyricsLine>? = null,
@@ -63,6 +78,7 @@ fun LyricsScreen(
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
+    val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
     val localLyrics by viewModel.localLyrics.collectAsStateWithLifecycle()
     val remoteLyrics by viewModel.remoteLyrics.collectAsStateWithLifecycle()
     val syncedLocal by viewModel.syncedLocalLyrics.collectAsStateWithLifecycle()
@@ -80,6 +96,7 @@ fun LyricsScreen(
         currentTrack = currentTrack,
         isPlaying = isPlaying,
         progress = progress,
+        playbackSpeed = playbackSpeed,
         localLyrics = localLyrics,
         remotePlainLyrics = remoteLyrics?.plainLyrics,
         syncedLocal = syncedLocal,
@@ -150,7 +167,14 @@ fun LyricsContent(
 
                     when {
                         currentSynced != null -> {
-                            SyncedLyricsView(currentSynced, uiState.progress, haptic, onSeek)
+                            SyncedLyricsView(
+                                lines = currentSynced,
+                                currentProgress = uiState.progress,
+                                haptic = haptic,
+                                onSeek = onSeek,
+                                isPlaying = uiState.isPlaying,
+                                playbackSpeed = uiState.playbackSpeed
+                            )
                         }
                         currentPlain != null -> {
                             PlainLyricsView(currentPlain)
@@ -217,10 +241,29 @@ fun SyncedLyricsView(
     lines: List<LyricsLine>,
     currentProgress: Long,
     haptic: HapticFeedback,
-    onSeek: (Long) -> Unit
+    onSeek: (Long) -> Unit,
+    isPlaying: Boolean = false,
+    playbackSpeed: Float = 1f
 ) {
     val listState = rememberLazyListState()
-    val currentLineIndex = lines.indexOfLast { it.timestamp <= currentProgress }
+    var displayProgressMs by remember(lines) { mutableDoubleStateOf(currentProgress.toDouble()) }
+    LaunchedEffect(currentProgress, isPlaying, playbackSpeed) {
+        displayProgressMs = currentProgress.toDouble()
+        if (!isPlaying) return@LaunchedEffect
+
+        var firstFrameNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (firstFrameNanos == 0L) {
+                    firstFrameNanos = frameNanos
+                } else {
+                    val elapsedMs = (frameNanos - firstFrameNanos) / 1_000_000.0
+                    displayProgressMs = currentProgress + elapsedMs * playbackSpeed.coerceAtLeast(0f)
+                }
+            }
+        }
+    }
+    val currentLineIndex = lines.indexOfLast { it.timestamp <= displayProgressMs }
     var isFollowingCurrentLine by remember { mutableStateOf(true) }
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
 
@@ -243,10 +286,26 @@ fun SyncedLyricsView(
         ) {
             itemsIndexed(lines) { index, line ->
                 val isCurrent = index == currentLineIndex
-                LyricsLineItem(line, isCurrent, haptic) { timestamp ->
-                    isFollowingCurrentLine = true
-                    onSeek(timestamp)
+                val nextTimestamp = lines.getOrNull(index + 1)?.timestamp
+                val fillDurationLimit = maxOf(2_000L, line.text.length * 200L)
+                val timeUntilNextLine = (nextTimestamp ?: Long.MAX_VALUE) - line.timestamp
+                val lineDuration = minOf(timeUntilNextLine.coerceAtLeast(1L), fillDurationLimit)
+                val lineProgress = if (isCurrent) {
+                    ((displayProgressMs - line.timestamp) / lineDuration).toFloat().coerceIn(0f, 1f)
+                } else {
+                    0f
                 }
+                LyricsLineItem(
+                    line = line,
+                    isCurrent = isCurrent,
+                    haptic = haptic,
+                    onSeek = { timestamp ->
+                        isFollowingCurrentLine = true
+                        onSeek(timestamp)
+                    },
+                    lineProgress = lineProgress,
+                    wordPositionMs = displayProgressMs
+                )
             }
             item { Spacer(modifier = Modifier.height(400.dp)) }
         }
@@ -273,7 +332,9 @@ fun LyricsLineItem(
     line: LyricsLine,
     isCurrent: Boolean,
     haptic: HapticFeedback,
-    onSeek: (Long) -> Unit
+    onSeek: (Long) -> Unit,
+    lineProgress: Float = 0f,
+    wordPositionMs: Double = 0.0
 ) {
     val color by animateColorAsState(
         targetValue = if (isCurrent) MaterialTheme.colorScheme.primary
@@ -291,6 +352,10 @@ fun LyricsLineItem(
         animationSpec = tween(400),
         label = "alpha"
     )
+    val animatedLineProgress = if (isCurrent) lineProgress.coerceIn(0f, 1f) else 0f
+    var textLayoutResult by remember(line.text) {
+        mutableStateOf<TextLayoutResult?>(null)
+    }
 
     Box(
         modifier = Modifier
@@ -307,18 +372,214 @@ fun LyricsLineItem(
         if (line.text.isBlank() || line.text.contains("instrumental", ignoreCase = true) || line.text == "♪") {
             InstrumentalAnimation(isCurrent, color)
         } else {
+            val inactiveColor = if (isCurrent) {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            } else {
+                color
+            }
+            val textStyle = MaterialTheme.typography.headlineMedium.copy(
+                fontWeight = FontWeight.Black,
+                fontSize = 28.sp,
+                lineHeight = 38.sp
+            )
             Text(
                 text = line.text,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Black,
-                    fontSize = 28.sp,
-                    lineHeight = 38.sp
-                ),
-                color = color,
-                textAlign = TextAlign.Center
+                modifier = Modifier.fillMaxWidth(),
+                style = textStyle,
+                color = inactiveColor,
+                textAlign = TextAlign.Center,
+                onTextLayout = { layout ->
+                    textLayoutResult = layout
+                }
+            )
+            if (isCurrent && animatedLineProgress > 0f) {
+                Text(
+                    text = line.text,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .drawWithContent {
+                            val layout = textLayoutResult ?: return@drawWithContent
+                            val timedWords = line.words
+                            if (!timedWords.isNullOrEmpty()) {
+                                drawWordSyncedText(layout, timedWords, wordPositionMs)
+                            } else {
+                                drawApproximateLineFill(layout.toLyricsLineBounds(), animatedLineProgress)
+                            }
+                        }
+                        .clearAndSetSemantics { },
+                    style = textStyle,
+                    color = color,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.drawWordSyncedText(
+    layout: TextLayoutResult,
+    words: List<com.nkds.hosikoouma.jasmine.datamodels.LyricsWord>,
+    positionMs: Double
+) {
+    val drawTextContent = { this@drawWordSyncedText.drawContent() }
+    val completedPaths = Path()
+    var hasCompletedWords = false
+    var activeWord: com.nkds.hosikoouma.jasmine.datamodels.LyricsWord? = null
+
+    for (word in words) {
+        when {
+            positionMs >= word.endTime -> {
+                completedPaths.addPath(layout.getPathForRange(word.startOffset, word.endOffset))
+                hasCompletedWords = true
+            }
+            positionMs >= word.startTime -> {
+                activeWord = word
+                break
+            }
+        }
+    }
+
+    if (hasCompletedWords) {
+        clipPath(completedPaths) { drawTextContent() }
+    }
+
+    val word = activeWord ?: return
+    val progress = ((positionMs - word.startTime) / (word.endTime - word.startTime).coerceAtLeast(1L))
+        .toFloat().coerceIn(0f, 1f)
+    if (progress <= 0f) return
+
+    val wordPath = layout.getPathForRange(word.startOffset, word.endOffset)
+    val bounds = wordPath.getBounds()
+    if (bounds.isEmpty || bounds.width <= 0f || bounds.height <= 0f) return
+
+    val lineIndex = layout.getLineForOffset(word.startOffset.coerceAtMost(layout.layoutInput.text.length))
+    val isRtl = layout.getParagraphDirection(lineIndex) == ResolvedTextDirection.Rtl
+    val fillBounds = LyricsTextLineBounds(
+        left = bounds.left,
+        top = bounds.top,
+        right = bounds.right,
+        bottom = bounds.bottom,
+        isRtl = isRtl
+    )
+    val filledWidth = bounds.width * progress
+    val feather = 12.dp.toPx().coerceAtMost(bounds.width)
+    val fillEdge = if (isRtl) bounds.right - filledWidth else bounds.left + filledWidth
+    val clipLeft = if (isRtl) (fillEdge - feather).coerceAtLeast(bounds.left) else bounds.left
+    val clipRight = if (isRtl) bounds.right else (fillEdge + feather).coerceAtMost(bounds.right)
+
+    drawContext.canvas.saveLayer(bounds, Paint())
+    try {
+        clipPath(wordPath) {
+            clipRect(clipLeft, bounds.top, clipRight, bounds.bottom) { drawTextContent() }
+        }
+        drawRect(
+            brush = horizontalFillMask(fillBounds, filledWidth, feather),
+            topLeft = Offset(bounds.left, bounds.top),
+            size = Size(bounds.width, bounds.height),
+            blendMode = BlendMode.DstIn
+        )
+    } finally {
+        drawContext.canvas.restore()
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.drawApproximateLineFill(
+    lineBounds: List<LyricsTextLineBounds>,
+    progress: Float
+) {
+    val drawTextContent = { this@drawApproximateLineFill.drawContent() }
+    if (lineBounds.isEmpty() || progress <= 0f) return
+
+    var remainingWidth = lineBounds.sumOf { it.width.toDouble() }.toFloat() * progress
+    lineBounds.forEach { bounds ->
+        val filledWidth = remainingWidth.coerceIn(0f, bounds.width)
+        if (filledWidth > 0f) {
+            val lineRect = Rect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+            val feather = 28.dp.toPx().coerceAtMost(bounds.width)
+            val fillEdge = if (bounds.isRtl) bounds.right - filledWidth else bounds.left + filledWidth
+            val clipLeft = if (bounds.isRtl) (fillEdge - feather).coerceAtLeast(bounds.left) else bounds.left
+            val clipRight = if (bounds.isRtl) bounds.right else (fillEdge + feather).coerceAtMost(bounds.right)
+
+            drawContext.canvas.saveLayer(lineRect, Paint())
+            try {
+                clipRect(clipLeft, bounds.top, clipRight, bounds.bottom) { drawTextContent() }
+                drawRect(
+                    brush = horizontalFillMask(bounds, filledWidth, feather),
+                    topLeft = Offset(bounds.left, bounds.top),
+                    size = Size(bounds.width, bounds.bottom - bounds.top),
+                    blendMode = BlendMode.DstIn
+                )
+            } finally {
+                drawContext.canvas.restore()
+            }
+        }
+        remainingWidth -= bounds.width
+    }
+}
+
+private data class LyricsTextLineBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val isRtl: Boolean
+) {
+    val width: Float get() = right - left
+}
+
+private fun TextLayoutResult.toLyricsLineBounds(): List<LyricsTextLineBounds> =
+    (0 until lineCount).map { line ->
+        LyricsTextLineBounds(
+            left = getLineLeft(line),
+            top = getLineTop(line),
+            right = getLineRight(line),
+            bottom = getLineBottom(line),
+            isRtl = getParagraphDirection(line) == ResolvedTextDirection.Rtl
+        )
+    }
+
+private fun horizontalFillMask(
+    bounds: LyricsTextLineBounds,
+    filledWidth: Float,
+    feather: Float
+): Brush {
+    val width = bounds.width.coerceAtLeast(1f)
+    val fraction = (filledWidth / width).coerceIn(0f, 1f)
+    if (fraction >= 1f) return Brush.horizontalGradient(listOf(Color.White, Color.White))
+
+    val featherFraction = (feather / width).coerceIn(0f, 1f)
+    val colorStops = if (bounds.isRtl) {
+        val solidStart = 1f - fraction
+        val fadeStart = (solidStart - featherFraction).coerceAtLeast(0f)
+        if (fadeStart == 0f) {
+            arrayOf(0f to Color.Transparent, solidStart to Color.White, 1f to Color.White)
+        } else {
+            arrayOf(
+                0f to Color.Transparent,
+                fadeStart to Color.Transparent,
+                solidStart to Color.White,
+                1f to Color.White
+            )
+        }
+    } else {
+        val fadeEnd = (fraction + featherFraction).coerceAtMost(1f)
+        if (fadeEnd == 1f) {
+            arrayOf(0f to Color.White, fraction to Color.White, 1f to Color.Transparent)
+        } else {
+            arrayOf(
+                0f to Color.White,
+                fraction to Color.White,
+                fadeEnd to Color.Transparent,
+                1f to Color.Transparent
             )
         }
     }
+
+    return Brush.horizontalGradient(
+        colorStops = colorStops,
+        startX = bounds.left,
+        endX = bounds.right
+    )
 }
 
 @Composable

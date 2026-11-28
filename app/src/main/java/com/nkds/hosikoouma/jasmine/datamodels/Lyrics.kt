@@ -20,10 +20,22 @@ data class Lyrics(
     @SerialName("plainLyrics")
     val plainLyrics: String? = null,
     @SerialName("syncedLyrics")
-    val syncedLyrics: String? = null
+    val syncedLyrics: String? = null,
+    @SerialName("hasWordSync")
+    val hasWordSync: Boolean = false,
+    @SerialName("lyricsfile")
+    val lyricsFile: String? = null
 )
 
 data class LyricsLine(
     val timestamp: Long, // in milliseconds
-    val text: String
+    val text: String,
+    val words: List<LyricsWord>? = null
+)
+
+data class LyricsWord(
+    val startTime: Long,
+    val endTime: Long,
+    val startOffset: Int,
+    val endOffset: Int
 )

@@ -130,7 +130,12 @@ class PlayerViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     val syncedRemoteLyrics: StateFlow<List<LyricsLine>?> = _remoteLyrics
-        .map { withContext(Dispatchers.Default) { LyricsHelper.parseLrc(it?.syncedLyrics) } }
+        .map { lyrics ->
+            withContext(Dispatchers.Default) {
+                LrcLibWordSyncParser.parse(lyrics?.lyricsFile)
+                    ?: LyricsHelper.parseLrc(lyrics?.syncedLyrics)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     val isCurrentFavorite: StateFlow<Boolean> = combine(
