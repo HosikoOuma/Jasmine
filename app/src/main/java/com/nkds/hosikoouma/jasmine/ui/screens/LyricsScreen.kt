@@ -4,6 +4,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -219,24 +221,50 @@ fun SyncedLyricsView(
 ) {
     val listState = rememberLazyListState()
     val currentLineIndex = lines.indexOfLast { it.timestamp <= currentProgress }
+    var isFollowingCurrentLine by remember { mutableStateOf(true) }
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
 
-    LaunchedEffect(currentLineIndex) {
-        if (currentLineIndex >= 0) {
+    LaunchedEffect(isDragged) {
+        if (isDragged) isFollowingCurrentLine = false
+    }
+
+    LaunchedEffect(currentLineIndex, isFollowingCurrentLine) {
+        if (currentLineIndex >= 0 && isFollowingCurrentLine) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             listState.animateScrollToItem(index = currentLineIndex, scrollOffset = -400)
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        itemsIndexed(lines) { index, line ->
-            val isCurrent = index == currentLineIndex
-            LyricsLineItem(line, isCurrent, haptic, onSeek)
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            itemsIndexed(lines) { index, line ->
+                val isCurrent = index == currentLineIndex
+                LyricsLineItem(line, isCurrent, haptic) { timestamp ->
+                    isFollowingCurrentLine = true
+                    onSeek(timestamp)
+                }
+            }
+            item { Spacer(modifier = Modifier.height(400.dp)) }
         }
-        item { Spacer(modifier = Modifier.height(400.dp)) }
+
+        AnimatedVisibility(
+            visible = !isFollowingCurrentLine && currentLineIndex >= 0,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 20.dp),
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 }
+        ) {
+            Button(onClick = { isFollowingCurrentLine = true }) {
+                Icon(Icons.Rounded.MyLocation, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.lyrics_follow_current))
+            }
+        }
     }
 }
 

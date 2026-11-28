@@ -237,6 +237,7 @@
     <!-- Lyrics -->
     <string name="no_lyrics_lrclib">No lyrics found on LRCLIB.</string>
     <string name="no_lyrics_local">No local lyrics found.</string>
+    <string name="lyrics_follow_current">Current moment</string>
 
     <!-- Navigation -->
     <string name="nav_tracks">Tracks</string>

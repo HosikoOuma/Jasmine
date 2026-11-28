@@ -237,6 +237,7 @@
     <!-- Lyrics -->
     <string name="no_lyrics_lrclib">Текст песни на LRCLIB не найден.</string>
     <string name="no_lyrics_local">Локальный текст песни не найден.</string>
+    <string name="lyrics_follow_current">К текущему моменту</string>
 
     <!-- Navigation -->
     <string name="nav_tracks">Треки</string>
