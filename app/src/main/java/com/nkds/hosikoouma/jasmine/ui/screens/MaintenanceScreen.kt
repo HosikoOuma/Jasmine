@@ -24,6 +24,7 @@ import com.nkds.hosikoouma.jasmine.viewmodels.SettingsViewModel
 import android.content.Intent
 import android.net.Uri
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MaintenanceScreen(
     maintenanceViewModel: MaintenanceViewModel = hiltViewModel(),
@@ -137,9 +138,8 @@ fun MaintenanceScreen(
                             enabled = !state.isCheckingForUpdates
                         ) {
                             if (state.isCheckingForUpdates) {
-                                CircularProgressIndicator(
+                                LoadingIndicator(
                                     modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             } else {
@@ -247,7 +247,7 @@ fun MaintenanceScreen(
                         enabled = !state.isClearingCovers && state.coverCount > 0
                     ) {
                         if (state.isClearingCovers) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onErrorContainer)
+                            LoadingIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onErrorContainer)
                         } else {
                             Icon(Icons.Rounded.DeleteForever, null)
                             Spacer(Modifier.width(8.dp))
@@ -305,7 +305,7 @@ fun MaintenanceScreen(
                         enabled = !state.isClearingTelegram && state.telegramCacheSize > 0
                     ) {
                         if (state.isClearingTelegram) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onErrorContainer)
+                            LoadingIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onErrorContainer)
                         } else {
                             Icon(Icons.Rounded.DeleteForever, null)
                             Spacer(Modifier.width(8.dp))

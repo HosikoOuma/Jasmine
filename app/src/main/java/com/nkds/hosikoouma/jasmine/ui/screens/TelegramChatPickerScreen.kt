@@ -30,7 +30,7 @@ import java.io.File
 
 enum class ChatFilter { ALL, CHANNELS, GROUPS, BOTS, PRIVATE }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TelegramChatPickerScreen(
     navController: NavController,
@@ -91,7 +91,7 @@ fun TelegramChatPickerScreen(
 
         if (state.isFetchingChats && state.myChats.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                LoadingIndicator()
             }
         } else {
             LazyColumn(

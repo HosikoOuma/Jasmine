@@ -52,7 +52,7 @@ data class LyricsUiState(
 )
 
 // --- Stateful Screen ---
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LyricsScreen(
     viewModel: PlayerViewModel,
@@ -93,7 +93,7 @@ fun LyricsScreen(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LyricsContent(
     uiState: LyricsUiState,
@@ -141,7 +141,7 @@ fun LyricsContent(
                 contentAlignment = Alignment.TopCenter
             ) {
                 if (uiState.isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    LoadingIndicator(modifier = Modifier.align(Alignment.Center))
                 } else {
                     val currentSynced = if (isLrcLibMode) uiState.syncedRemote else uiState.syncedLocal
                     val currentPlain = if (isLrcLibMode) uiState.remotePlainLyrics else uiState.localLyrics

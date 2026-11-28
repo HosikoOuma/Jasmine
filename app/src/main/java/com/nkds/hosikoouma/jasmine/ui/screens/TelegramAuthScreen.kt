@@ -26,6 +26,7 @@ import com.nkds.hosikoouma.jasmine.datamodels.Screen
 import com.nkds.hosikoouma.jasmine.viewmodels.TelegramViewModel
 import org.drinkless.tdlib.TdApi
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TelegramAuthScreen(
     navController: NavController,
@@ -70,13 +71,14 @@ fun TelegramAuthScreen(
             }
             else -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    LoadingIndicator()
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PhoneNumberInput(
     isLoading: Boolean,
@@ -144,7 +146,7 @@ fun PhoneNumberInput(
             shape = MaterialTheme.shapes.large
         ) {
             if (isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary)
+                LoadingIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary)
             } else {
                 Text(stringResource(R.string.tg_send_code))
             }
@@ -154,6 +156,7 @@ fun PhoneNumberInput(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CodeInput(
     isLoading: Boolean,
@@ -213,7 +216,7 @@ fun CodeInput(
             shape = MaterialTheme.shapes.large
         ) {
             if (isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary)
+                LoadingIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary)
             } else {
                 Text(stringResource(R.string.verify))
             }
@@ -233,6 +236,7 @@ fun CodeInput(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PasswordInput(
     isLoading: Boolean,
@@ -293,7 +297,7 @@ fun PasswordInput(
             shape = MaterialTheme.shapes.large
         ) {
             if (isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary)
+                LoadingIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary)
             } else {
                 Text(stringResource(R.string.login))
             }

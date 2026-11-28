@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
@@ -56,7 +57,7 @@ data class TracksUiState(
 )
 
 // --- Stateful Screen ---
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TracksScreen(
     trackViewModel: TrackViewModel,
@@ -128,7 +129,7 @@ fun TracksScreen(
 }
 
 // --- Stateless Content ---
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TracksContent(
     uiState: TracksUiState,
@@ -148,14 +149,18 @@ fun TracksContent(
     LaunchedEffect(uiState.isFavoritesMode) { listState.scrollToItem(0) }
     LaunchedEffect(uiState.searchQuery) { if (uiState.searchQuery.isNotEmpty()) listState.scrollToItem(0) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pullToRefresh(
-                isRefreshing = uiState.isRefreshing,
+    PullToRefreshBox(
+        isRefreshing = uiState.isRefreshing,
+        onRefresh = onRefresh,
+        state = pullToRefreshState,
+        modifier = Modifier.fillMaxSize(),
+        indicator = {
+            ExpressiveRefreshIndicator(
                 state = pullToRefreshState,
-                onRefresh = onRefresh
+                isRefreshing = uiState.isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter)
             )
+        }
     ) {
         AnimatedContent(
             targetState = Triple(uiState.isLoaded, uiState.tracks.isEmpty(), uiState.isFavoritesMode),
@@ -169,7 +174,7 @@ fun TracksContent(
             Box(modifier = Modifier.fillMaxSize()) {
                 if (!isLoaded && isEmpty) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        LoadingIndicator()
                     }
                 } else if (isEmpty) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -216,13 +221,6 @@ fun TracksContent(
                 }
             }
         }
-
-        // Кастомный индикатор
-        ExpressiveRefreshIndicator(
-            state = pullToRefreshState,
-            isRefreshing = uiState.isRefreshing,
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
 
         if (uiState.selectedTracks.isEmpty()) {
             ShuffleButton(

@@ -26,7 +26,7 @@ import androidx.media3.common.util.UnstableApi
 import com.nkds.hosikoouma.jasmine.R
 import com.nkds.hosikoouma.jasmine.viewmodels.TrimViewModel
 
-@OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TrackTrimScreen(
     trackId: Long,
@@ -56,7 +56,7 @@ fun TrackTrimScreen(
             },
             actions = {
                 if (isExporting) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp).padding(end = 16.dp), strokeWidth = 2.dp)
+                    LoadingIndicator(modifier = Modifier.size(24.dp).padding(end = 16.dp))
                 } else {
                     IconButton(onClick = {
                         viewModel.export(
@@ -97,7 +97,7 @@ fun TrackTrimScreen(
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
                 ) {
                     if (waveform.isEmpty()) {
-                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                        LoadingIndicator(modifier = Modifier.align(Alignment.Center))
                     } else {
                         WaveformView(
                             waveform = waveform,

@@ -145,8 +145,8 @@ class PlaybackService : MediaSessionService() {
 
         forwardingPlayer.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (player == crossfadeManager.getCurrentPlayer()) {
-                    val otherPlayer = if (player == playerA) playerB else playerA
+                if (forwardingPlayer == crossfadeManager.getCurrentPlayer()) {
+                    val otherPlayer = if (forwardingPlayer == playerA) playerB else playerA
                     if (otherPlayer.isPlaying && !crossfadeManager.isCrossfading) {
                         otherPlayer.pause()
                     }
@@ -156,17 +156,17 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-                if (player == crossfadeManager.getCurrentPlayer()) {
+                if (forwardingPlayer == crossfadeManager.getCurrentPlayer()) {
                     saveQueueJob?.cancel()
                     saveQueueJob = serviceScope.launch {
                         delay(500)
-                        saveQueueToDb(player)
+                        saveQueueToDb(forwardingPlayer)
                     }
                 }
             }
             
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (playWhenReady && player == crossfadeManager.getCurrentPlayer()) {
+                if (playWhenReady && forwardingPlayer == crossfadeManager.getCurrentPlayer()) {
                     handleFocusOnPlay()
                 }
                 if (!playWhenReady) saveCurrentState(immediate = true)
@@ -188,12 +188,12 @@ class PlaybackService : MediaSessionService() {
 
             override fun onMetadata(metadata: Metadata) {
                 val title = extractStreamTitleFromMetadata(metadata)
-                if (!title.isNullOrBlank()) updateCurrentMediaItemMetadata(player, fixEncodingIfNeeded(title))
+                if (!title.isNullOrBlank()) updateCurrentMediaItemMetadata(forwardingPlayer, fixEncodingIfNeeded(title))
             }
 
             override fun onRepeatModeChanged(repeatMode: Int) {
-                if (player == crossfadeManager.getCurrentPlayer()) {
-                    val isRadio = player.currentMediaItem?.mediaMetadata?.extras?.getBoolean("isRadio", false) ?: false
+                if (forwardingPlayer == crossfadeManager.getCurrentPlayer()) {
+                    val isRadio = forwardingPlayer.currentMediaItem?.mediaMetadata?.extras?.getBoolean("isRadio", false) ?: false
                     // Сохраняем режим повтора только если это НЕ радио
                     if (!isRadio) {
                         serviceScope.launch { settingsRepository.setRepeatMode(repeatMode) }
@@ -202,8 +202,8 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-                if (player == crossfadeManager.getCurrentPlayer()) {
-                    val isRadio = player.currentMediaItem?.mediaMetadata?.extras?.getBoolean("isRadio", false) ?: false
+                if (forwardingPlayer == crossfadeManager.getCurrentPlayer()) {
+                    val isRadio = forwardingPlayer.currentMediaItem?.mediaMetadata?.extras?.getBoolean("isRadio", false) ?: false
                     // Перемешивание для радио тоже не имеет смысла сохранять в пользовательские настройки
                     if (!isRadio) {
                         serviceScope.launch { settingsRepository.setShuffleModeEnabled(shuffleModeEnabled) }
@@ -239,7 +239,9 @@ class PlaybackService : MediaSessionService() {
                         playerA.prepare()
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.e("PlaybackService", "Failed to restore queue", e)
+            }
         }
     }
 
@@ -429,6 +431,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(info: MediaSession.ControllerInfo) = mediaSession
 
     override fun onDestroy() {
+        saveCurrentState(immediate = true)
         saveStateJob?.cancel()
         saveQueueJob?.cancel()
         serviceScope.cancel()

@@ -41,6 +41,7 @@ import com.nkds.hosikoouma.jasmine.viewmodels.PlayerViewModel
 import com.nkds.hosikoouma.jasmine.viewmodels.TelegramCloudViewModel
 import java.io.File
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TelegramChannelDetailScreen(
     chatId: Long,
@@ -71,7 +72,7 @@ fun TelegramChannelDetailScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         if (tracks.isEmpty() && channel == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                LoadingIndicator()
             }
         } else {
             LazyColumn(
