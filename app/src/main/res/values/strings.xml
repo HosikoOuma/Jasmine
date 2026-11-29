@@ -179,6 +179,12 @@
     <string name="player_play_pause">Play/Pause</string>
     <string name="player_next">Next</string>
     <string name="player_repeat">Repeat</string>
+    <string name="player_play">Play</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_repeat_off">Repeat off</string>
+    <string name="player_repeat_one">Repeat one track</string>
+    <string name="player_repeat_all">Repeat all tracks</string>
+    <string name="player_seek">Playback position</string>
     <string name="organic_animations">Organic Animations</string>
     <string name="organic_animations_desc">Toggle rotation for all shapes</string>
     <string name="app_language">App Language</string>

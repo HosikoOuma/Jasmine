@@ -63,11 +63,19 @@ fun MiniPlayer(
     val isInteractionEnabled = animatedVisibilityScope.transition.currentState == EnterExitState.Visible &&
             animatedVisibilityScope.transition.targetState == EnterExitState.Visible
     val albumArtCornerRadius by animatedVisibilityScope.transition.animateDp(
-        transitionSpec = { tween(400, easing = FastOutSlowInEasing) },
+        transitionSpec = { tween(PlayerTransitionDuration, easing = LinearEasing) },
         label = "miniPlayerAlbumArtCornerRadius"
     ) { state ->
-        if (state == EnterExitState.Visible) 8.dp else 24.dp
+        if (state == EnterExitState.Visible) 8.dp else if (isPlaying) 32.dp else 44.dp
     }
+    val containerTopRadius by animatedVisibilityScope.transition.animateDp(
+        transitionSpec = { tween(PlayerTransitionDuration, easing = LinearEasing) },
+        label = "miniPlayerContainerTopRadius"
+    ) { if (it == EnterExitState.Visible) 16.dp else 32.dp }
+    val containerBottomRadius by animatedVisibilityScope.transition.animateDp(
+        transitionSpec = { tween(PlayerTransitionDuration, easing = LinearEasing) },
+        label = "miniPlayerContainerBottomRadius"
+    ) { if (it == EnterExitState.Visible) 16.dp else 0.dp }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -94,10 +102,31 @@ fun MiniPlayer(
         } else 16.dp,
         label = "corners"
     )
+    val containerShape = if (isInteractionEnabled) {
+        RoundedCornerShape(dynamicCornerRadius)
+    } else {
+        RoundedCornerShape(
+            topStart = containerTopRadius,
+            topEnd = containerTopRadius,
+            bottomStart = containerBottomRadius,
+            bottomEnd = containerBottomRadius
+        )
+    }
 
     Surface(
         modifier = modifier
             .padding(horizontal = 16.dp)
+            .then(with(sharedTransitionScope) {
+                if (isRadioMode) Modifier else Modifier.sharedBounds(
+                    sharedContentState = rememberSharedContentState(PlayerContainerKey),
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    enter = fadeIn(tween(PlayerTransitionDuration, easing = LinearEasing)),
+                    exit = fadeOut(tween(PlayerTransitionDuration, easing = LinearEasing)),
+                    boundsTransform = { _, _ -> tween(PlayerTransitionDuration, easing = LinearEasing) },
+                    resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                    clipInOverlayDuringTransition = OverlayClip(containerShape)
+                )
+            })
             .height(64.dp)
             .fillMaxWidth()
             .pointerInput(isRadioMode, isInteractionEnabled) {
@@ -177,24 +206,24 @@ fun MiniPlayer(
                 )
             }
             .graphicsLayer {
-                translationX = offsetX.value
-                translationY = offsetY.value
-                scaleX = scale
-                scaleY = scale
-                if (offsetY.value > 0) {
+                translationX = if (isInteractionEnabled) offsetX.value else 0f
+                translationY = if (isInteractionEnabled) offsetY.value else 0f
+                scaleX = if (isInteractionEnabled) scale else 1f
+                scaleY = scaleX
+                if (isInteractionEnabled && offsetY.value > 0) {
                     alpha = (1f - (offsetY.value / maxDragDownPx)).coerceIn(0f, 1f)
                 }
             }
-            .clip(RoundedCornerShape(dynamicCornerRadius))
+            .clip(containerShape)
             .bouncingClickable(
                 enabled = isInteractionEnabled,
                 onClick = onClick
             ),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(dynamicCornerRadius),
+        shape = containerShape,
         tonalElevation = 8.dp
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = with(sharedTransitionScope) { Modifier.skipToLookaheadSize() }.fillMaxSize()) {
             if (!isRadioMode) {
                 MiniPlayerProgress(viewModel)
             } else if (isPlaying) {
@@ -230,7 +259,8 @@ fun MiniPlayer(
                                 .sharedElement(
                                     rememberSharedContentState(key = "album_art_${currentTrack?.id}"),
                                     animatedVisibilityScope = animatedVisibilityScope,
-                                    boundsTransform = { _, _ -> tween(400, easing = FastOutSlowInEasing) }
+                                    boundsTransform = { _, _ -> tween(PlayerTransitionDuration, easing = LinearEasing) },
+                                    zIndexInOverlay = 1f
                                 ),
                             shape = RoundedCornerShape(albumArtCornerRadius),
                             updateTrigger = currentTrack?.dateModified ?: 0L

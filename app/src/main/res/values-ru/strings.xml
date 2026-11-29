@@ -179,6 +179,12 @@
     <string name="player_play_pause">Плэй/Пауза</string>
     <string name="player_next">Вперед</string>
     <string name="player_repeat">Повтор</string>
+    <string name="player_play">Воспроизвести</string>
+    <string name="player_pause">Пауза</string>
+    <string name="player_repeat_off">Повтор выключен</string>
+    <string name="player_repeat_one">Повтор одного трека</string>
+    <string name="player_repeat_all">Повтор всех треков</string>
+    <string name="player_seek">Позиция воспроизведения</string>
     <string name="organic_animations">Органические анимации</string>
     <string name="organic_animations_desc">Включить вращение для всех фигур</string>
     <string name="app_language">Язык приложения</string>

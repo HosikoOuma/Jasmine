@@ -9,6 +9,8 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -77,7 +79,9 @@ fun MainScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     
     // States
-    var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
+    val playerTransitionState = rememberPlayerTransitionState()
+    val playerTransition = rememberTransition(playerTransitionState.transitionState, label = "playerExpansion")
+    val isPlayerExpanded = playerTransitionState.isExpanded
     var isRadioPlayerExpanded by rememberSaveable { mutableStateOf(false) }
     var isSearching by rememberSaveable { mutableStateOf(false) }
     var selectedTracks by remember { mutableStateOf(setOf<Track>()) }
@@ -245,7 +249,7 @@ fun MainScreen(
                 onSelectTracks = { tracks -> selectedTracks = tracks.toSet() },
                 onToggleReverse = trackViewModel::toggleReverse,
                 onSetSortType = trackViewModel::setSortType,
-                onTogglePlayer = { isPlayerExpanded = it },
+                onTogglePlayer = playerTransitionState::setExpanded,
                 onToggleRadioPlayer = { isRadioPlayerExpanded = it },
                 onToggleAddRadioDialog = { showAddRadioDialog = it },
                 onToggleTrackSelection = { track -> selectedTracks = if (selectedTracks.contains(track)) selectedTracks - track else selectedTracks + track },
@@ -253,13 +257,14 @@ fun MainScreen(
                 isPlayerExpanded = isPlayerExpanded,
                 isRadioPlayerExpanded = isRadioPlayerExpanded,
                 showAddRadioDialog = showAddRadioDialog,
-                sharedTransitionScope = this@SharedTransitionLayout
+                sharedTransitionScope = this@SharedTransitionLayout,
+                playerTransition = playerTransition
             )
 
-            AnimatedVisibility(
-                visible = isPlayerExpanded,
-                enter = fadeIn(tween(400)),
-                exit = fadeOut(tween(400))
+            playerTransition.AnimatedVisibility(
+                visible = { it },
+                enter = EnterTransition.None,
+                exit = ExitTransition.None
             ) {
                 PlayerScreen(
                     viewModel = playerViewModel,
@@ -267,7 +272,8 @@ fun MainScreen(
                     navController = navController,
                     sharedTransitionScope = this@SharedTransitionLayout,
                     animatedVisibilityScope = this,
-                    onClose = { isPlayerExpanded = false }
+                    onClose = { playerTransitionState.setExpanded(false) },
+                    playerTransitionState = playerTransitionState
                 )
             }
 
@@ -355,7 +361,8 @@ private fun MainContent(
     onToggleTrackSelection: (Track) -> Unit,
     onToggleStationSelection: (RadioStation) -> Unit,
     showAddRadioDialog: Boolean,
-    sharedTransitionScope: SharedTransitionScope
+    sharedTransitionScope: SharedTransitionScope,
+    playerTransition: Transition<Boolean>
 ) {
     val context = LocalContext.current
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -545,17 +552,23 @@ private fun MainContent(
     Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars), contentAlignment = Alignment.BottomCenter) {
         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             AnimatedVisibility(
-                visible = !isPlayerExpanded && !isRadioPlayerExpanded,
+                visible = !isRadioPlayerExpanded,
                 enter = fadeIn(tween(400)),
                 exit = fadeOut(tween(400))
             ) {
-                MiniPlayer(
-                    viewModel = playerViewModel,
-                    onClick = { if (isRadioMode) onToggleRadioPlayer(true) else onTogglePlayer(true) },
-                    sharedTransitionScope = sharedTransitionScope,
-                    animatedVisibilityScope = this,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
+                playerTransition.AnimatedVisibility(
+                    visible = { !it },
+                    enter = EnterTransition.None,
+                    exit = ExitTransition.None
+                ) {
+                    MiniPlayer(
+                        viewModel = playerViewModel,
+                        onClick = { if (isRadioMode) onToggleRadioPlayer(true) else onTogglePlayer(true) },
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = this,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
             }
             JasmineBottomBar(navController = navController, trackViewModel = trackViewModel)
         }
