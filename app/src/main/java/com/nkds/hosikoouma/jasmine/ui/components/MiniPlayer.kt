@@ -62,6 +62,12 @@ fun MiniPlayer(
     // Это предотвращает конфликты SharedElement, если кликнуть слишком быстро.
     val isInteractionEnabled = animatedVisibilityScope.transition.currentState == EnterExitState.Visible &&
             animatedVisibilityScope.transition.targetState == EnterExitState.Visible
+    val albumArtCornerRadius by animatedVisibilityScope.transition.animateDp(
+        transitionSpec = { tween(400, easing = FastOutSlowInEasing) },
+        label = "miniPlayerAlbumArtCornerRadius"
+    ) { state ->
+        if (state == EnterExitState.Visible) 8.dp else 24.dp
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -223,9 +229,10 @@ fun MiniPlayer(
                                 .size(48.dp)
                                 .sharedElement(
                                     rememberSharedContentState(key = "album_art_${currentTrack?.id}"),
-                                    animatedVisibilityScope = animatedVisibilityScope
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    boundsTransform = { _, _ -> tween(400, easing = FastOutSlowInEasing) }
                                 ),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(albumArtCornerRadius),
                             updateTrigger = currentTrack?.dateModified ?: 0L
                         )
                     }

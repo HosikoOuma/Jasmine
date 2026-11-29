@@ -3,6 +3,7 @@ package com.nkds.hosikoouma.jasmine.ui.screens
 import android.app.Activity
 import android.os.Vibrator
 import android.widget.Toast
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +69,10 @@ import com.nkds.hosikoouma.jasmine.ui.theme.JasmineTheme
 import com.nkds.hosikoouma.jasmine.viewmodels.PlayerViewModel
 import com.nkds.hosikoouma.jasmine.viewmodels.SettingsViewModel
 import com.nkds.hosikoouma.jasmine.viewmodels.TrackViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import kotlin.math.absoluteValue
@@ -90,6 +95,8 @@ data class PlayerUiState(
     val sourceName: String? = null,
     val controlsOrder: List<String> = listOf("shuffle", "previous", "play_pause", "next", "repeat")
 )
+
+private enum class PlayerDestination { PLAYER, QUEUE, LYRICS }
 
 // --- Stateful Screen ---
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -202,7 +209,7 @@ fun PlayerContent(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    val mainPagerState = rememberPagerState(initialPage = 1, pageCount = { 3 })
+    var destination by rememberSaveable { mutableStateOf(PlayerDestination.PLAYER) }
     var showMoreActions by remember { mutableStateOf(false) }
     var showTrackInfo by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -226,6 +233,12 @@ fun PlayerContent(
         animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
         label = "albumArtScale"
     )
+    val albumArtCornerRadius by animatedVisibilityScope.transition.animateDp(
+        transitionSpec = { tween(400, easing = FastOutSlowInEasing) },
+        label = "playerAlbumArtCornerRadius"
+    ) { state ->
+        if (state == EnterExitState.Visible) 24.dp else 8.dp
+    }
 
     // Pager State & Sync
     val currentIndex = uiState.currentQueueIndex.coerceAtLeast(0)
@@ -257,13 +270,31 @@ fun PlayerContent(
         }
     }
 
-    // Back Gesture states
-    var playerBackProgress by remember { mutableFloatStateOf(0f) }
+    // Back and downward drag share the same stack animation.
+    val playerBackProgress = remember { Animatable(0f) }
     var isBackingPlayer by remember { mutableStateOf(false) }
+    var isClosingPlayer by remember { mutableStateOf(false) }
+    var backEdgeDirection by remember { mutableFloatStateOf(0f) }
+
+    val playerVisibilityProgress by animatedVisibilityScope.transition.animateFloat(
+        transitionSpec = { tween(400, easing = FastOutSlowInEasing) },
+        label = "playerVisibilityProgress"
+    ) { state ->
+        if (state == EnterExitState.Visible) 0f else 1f
+    }
+
+    val closePlayer = {
+        if (!isClosingPlayer) {
+            isClosingPlayer = true
+            onClose()
+        }
+    }
 
     val isAnySheetShown = showMoreActions || showTrackInfo || showDeleteDialog || showAddToPlaylistDialog || showSpeedSheet || showPitchSheet || showShareBottomSheet
+    val canDismissPlayer = isInteractionEnabled && !isClosingPlayer &&
+            destination == PlayerDestination.PLAYER && !isAnySheetShown
 
-    PredictiveBackHandler(enabled = isInteractionEnabled && (mainPagerState.currentPage != 1 || isAnySheetShown)) { progressFlow ->
+    PredictiveBackHandler(enabled = isInteractionEnabled && !isClosingPlayer && (destination != PlayerDestination.PLAYER || isAnySheetShown)) { progressFlow ->
         try {
             progressFlow.collect { }
             if (isAnySheetShown) {
@@ -275,73 +306,107 @@ fun PlayerContent(
                 showPitchSheet = false
                 showShareBottomSheet = false
             } else {
-                scope.launch { mainPagerState.animateScrollToPage(1) }
+                destination = PlayerDestination.PLAYER
             }
-        } catch (e: Exception) { }
+        } catch (_: CancellationException) { }
     }
 
-    PredictiveBackHandler(enabled = isInteractionEnabled && mainPagerState.currentPage == 1 && !isAnySheetShown) { progressFlow ->
+    PredictiveBackHandler(enabled = canDismissPlayer) { progressFlow ->
         try {
             isBackingPlayer = true
-            progressFlow.collect { backEvent -> playerBackProgress = backEvent.progress }
-            onClose()
-        } catch (e: Exception) {
+            playerBackProgress.stop()
+            progressFlow.collect { backEvent ->
+                backEdgeDirection = if (backEvent.swipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                playerBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+            }
+            closePlayer()
+        } catch (_: CancellationException) {
+            withContext(NonCancellable) {
+                playerBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+            }
+        } finally {
             isBackingPlayer = false
-            playerBackProgress = 0f
         }
-    }
-
-    val animatedOffset = remember { Animatable(1000f) }
-    LaunchedEffect(Unit) {
-        animatedOffset.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium))
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                if (mainPagerState.currentPage == 1 && isBackingPlayer) {
-                    translationY = playerBackProgress * size.height
-                } else {
-                    translationY = animatedOffset.value.coerceAtLeast(0f)
-                }
+                val gestureProgress = playerBackProgress.value
+                val stackProgress = gestureProgress + (1f - gestureProgress) * playerVisibilityProgress
+                scaleX = 1f - 0.08f * stackProgress
+                scaleY = scaleX
+                translationX = 16.dp.toPx() * backEdgeDirection * gestureProgress
+                translationY = 24.dp.toPx() * stackProgress
+                shadowElevation = 12.dp.toPx() * stackProgress
+                shape = RoundedCornerShape(
+                    topStart = 32.dp,
+                    topEnd = 32.dp,
+                    bottomStart = 32.dp * stackProgress,
+                    bottomEnd = 32.dp * stackProgress
+                )
+                clip = true
             }
-            .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .pointerInput(isInteractionEnabled) {
-                if (!isInteractionEnabled) return@pointerInput
+            .pointerInput(canDismissPlayer, isBackingPlayer) {
+                if (!canDismissPlayer || isBackingPlayer) return@pointerInput
+
+                val dragRange = 320.dp.toPx()
+                val dismissThreshold = 300f
+                var dragDistance = 0f
 
                 detectVerticalDragGestures(
+                    onDragStart = {
+                        dragDistance = playerBackProgress.value * dragRange
+                        backEdgeDirection = 0f
+                        scope.launch { playerBackProgress.stop() }
+                    },
                     onDragEnd = {
-                        if (animatedOffset.value > 300) {
-                            scope.launch {
-                                animatedOffset.animateTo(2500f, tween(200))
-                                onClose()
-                            }
+                        if (dragDistance >= dismissThreshold) {
+                            closePlayer()
                         } else {
-                            scope.launch { animatedOffset.snapTo(0f); animatedOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
+                            scope.launch { playerBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
+                        }
+                    },
+                    onDragCancel = {
+                        if (!isClosingPlayer && !isBackingPlayer) {
+                            scope.launch { playerBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
                         }
                     },
                     onVerticalDrag = { change, dragAmount ->
-                        if (mainPagerState.currentPage == 1 && !isAnySheetShown) {
-                            change.consume()
-                            scope.launch { animatedOffset.snapTo(animatedOffset.value + dragAmount) }
-                        }
+                        change.consume()
+                        dragDistance = (dragDistance + dragAmount).coerceIn(0f, dragRange)
+                        val progress = dragDistance / dragRange
+                        scope.launch { playerBackProgress.snapTo(progress) }
                     }
                 )
             }
     ) {
         PlayerBackground(albumArtUri = uiState.currentTrack?.albumArtUri)
 
-        HorizontalPager(
-            state = mainPagerState,
+        AnimatedContent(
+            targetState = destination,
             modifier = Modifier.fillMaxSize(),
-            beyondViewportPageCount = 0,
-            userScrollEnabled = !isAnySheetShown
-        ) { page ->
-            when (page) {
-                0 -> queueScreen { scope.launch { mainPagerState.animateScrollToPage(1) } }
-                1 -> Column(
+            transitionSpec = {
+                val direction = if (targetState == PlayerDestination.QUEUE || initialState == PlayerDestination.LYRICS) {
+                    AnimatedContentTransitionScope.SlideDirection.Right
+                } else {
+                    AnimatedContentTransitionScope.SlideDirection.Left
+                }
+                slideIntoContainer(
+                    towards = direction,
+                    animationSpec = tween(220)
+                ) togetherWith slideOutOfContainer(
+                    towards = direction,
+                    animationSpec = tween(220)
+                )
+            },
+            label = "playerDestination"
+        ) { currentDestination ->
+            when (currentDestination) {
+                PlayerDestination.QUEUE -> queueScreen { destination = PlayerDestination.PLAYER }
+                PlayerDestination.PLAYER -> Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.systemBars)
@@ -375,13 +440,17 @@ fun PlayerContent(
             Spacer(modifier = Modifier.weight(0.2f))
 
             // Album Art Section with Optimized Flat Pager Animation
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth(0.9f)
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(24.dp)),
                 contentAlignment = Alignment.Center
             ) {
+                // Keep the displayed size in layout so the shared element uses the actual cover bounds.
+                val albumArtWidth = (maxWidth - 8.dp) * albumArtScale
+                val albumArtHeight = maxHeight * albumArtScale
+
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
@@ -401,20 +470,17 @@ fun PlayerContent(
                                 albumArtUri = track?.albumArtUri,
                                 updateTrigger = track?.dateModified ?: 0L,
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .requiredSize(width = albumArtWidth, height = albumArtHeight)
                                     .then(
                                         if (isCurrentPage) {
                                             Modifier.sharedElement(
                                                 rememberSharedContentState(key = "album_art_${track?.id}"),
-                                                animatedVisibilityScope = animatedVisibilityScope
+                                                animatedVisibilityScope = animatedVisibilityScope,
+                                                boundsTransform = { _, _ -> tween(400, easing = FastOutSlowInEasing) }
                                             )
                                         } else Modifier
-                                    )
-                                    .graphicsLayer {
-                                        scaleX = albumArtScale
-                                        scaleY = albumArtScale
-                                    },
-                                shape = RoundedCornerShape(24.dp)
+                                    ),
+                                shape = RoundedCornerShape(albumArtCornerRadius)
                             )
                         }
                     }
@@ -457,13 +523,13 @@ fun PlayerContent(
 
             BottomActionsSection(
                 isFavorite = uiState.isFavorite,
-                onShowQueue = { scope.launch { mainPagerState.animateScrollToPage(0) } },
+                onShowQueue = { if (canDismissPlayer && !isBackingPlayer) destination = PlayerDestination.QUEUE },
                 onToggleFavorite = onToggleFavorite,
-                onShowLyrics = { scope.launch { mainPagerState.animateScrollToPage(2) } },
+                onShowLyrics = { if (canDismissPlayer && !isBackingPlayer) destination = PlayerDestination.LYRICS },
                 onShowMore = { showMoreActions = true }
             )
         }
-        2 -> lyricsScreen { scope.launch { mainPagerState.animateScrollToPage(1) } }
+        PlayerDestination.LYRICS -> lyricsScreen { destination = PlayerDestination.PLAYER }
     }
 }
 
@@ -527,7 +593,7 @@ fun PlayerContent(
                                         val encoded = URLEncoder.encode(track.album, StandardCharsets.UTF_8.toString())
                                         navController.navigate("album_detail/$encoded")
                                         showMoreActions = false
-                                        onClose()
+                                        closePlayer()
                                     }
                                 }
                             )
@@ -541,7 +607,7 @@ fun PlayerContent(
                                         val encoded = URLEncoder.encode(track.artist, StandardCharsets.UTF_8.toString())
                                         navController.navigate("artist_detail/$encoded")
                                         showMoreActions = false
-                                        onClose()
+                                        closePlayer()
                                     }
                                 }
                             )
@@ -573,7 +639,7 @@ fun PlayerContent(
                                     uiState.currentTrack?.let { track ->
                                         navController.navigate("track_trim/${track.id}")
                                         showMoreActions = false
-                                        onClose()
+                                        closePlayer()
                                     }
                                 }
                             )

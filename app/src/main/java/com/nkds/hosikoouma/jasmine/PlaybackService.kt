@@ -99,6 +99,8 @@ class PlaybackService : MediaSessionService() {
             processorB = processorB,
             onPlayerSwapped = { newPlayer ->
                 mediaSession?.setPlayer(newPlayer)
+                saveCurrentState(immediate = true)
+                scheduleQueueSave(newPlayer)
             }
         )
         
@@ -147,6 +149,8 @@ class PlaybackService : MediaSessionService() {
         val forwardingPlayer = ResumingForwardingPlayer(player)
 
         forwardingPlayer.addListener(object : Player.Listener {
+            private val consumedManualItems = mutableSetOf<String>()
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (forwardingPlayer == crossfadeManager.getCurrentPlayer()) {
                     val otherPlayer = if (forwardingPlayer == playerA) playerB else playerA
@@ -161,11 +165,8 @@ class PlaybackService : MediaSessionService() {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED &&
                     forwardingPlayer == crossfadeManager.getCurrentPlayer()) {
-                    saveQueueJob?.cancel()
-                    saveQueueJob = serviceScope.launch {
-                        delay(500)
-                        saveQueueToDb(forwardingPlayer)
-                    }
+                    saveCurrentState(immediate = true)
+                    scheduleQueueSave(forwardingPlayer)
                 }
             }
             
@@ -186,8 +187,23 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (forwardingPlayer == crossfadeManager.getCurrentPlayer() &&
+                    (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION || reason == Player.DISCONTINUITY_REASON_SEEK) &&
+                    old.mediaItem?.mediaId != new.mediaItem?.mediaId) {
+                    consumedManualItems.addAll(forwardingPlayer.consumedManualItemIds(old.mediaItemIndex, new.mediaItemIndex))
+                }
                 if (reason != Player.DISCONTINUITY_REASON_SEEK) saveCurrentState()
                 crossfadeManager.scheduleCrossfade()
+            }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (consumedManualItems.isEmpty()) return
+                val mediaIds = consumedManualItems.toSet()
+                consumedManualItems.clear()
+                if (forwardingPlayer == crossfadeManager.getCurrentPlayer() &&
+                    forwardingPlayer.removeConsumedManualItems(mediaIds)) {
+                    saveCurrentState(immediate = true)
+                }
             }
 
             override fun onMetadata(metadata: Metadata) {
@@ -267,6 +283,14 @@ class PlaybackService : MediaSessionService() {
         saveStateJob = serviceScope.launch {
             if (!immediate) delay(1000)
             settingsRepository.savePlayerState(index, pos, isRadio)
+        }
+    }
+
+    private fun scheduleQueueSave(player: Player) {
+        saveQueueJob?.cancel()
+        saveQueueJob = serviceScope.launch {
+            delay(500)
+            if (player == crossfadeManager.getCurrentPlayer()) saveQueueToDb(player)
         }
     }
 

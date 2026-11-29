@@ -258,8 +258,8 @@ fun MainScreen(
 
             AnimatedVisibility(
                 visible = isPlayerExpanded,
-                enter = fadeIn(tween(400)) + slideInVertically(initialOffsetY = { it / 2 }),
-                exit = fadeOut(tween(400)) + slideOutVertically(targetOffsetY = { it / 2 })
+                enter = fadeIn(tween(400)),
+                exit = fadeOut(tween(400))
             ) {
                 PlayerScreen(
                     viewModel = playerViewModel,
@@ -546,8 +546,8 @@ private fun MainContent(
         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             AnimatedVisibility(
                 visible = !isPlayerExpanded && !isRadioPlayerExpanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(tween(400)),
+                exit = fadeOut(tween(400))
             ) {
                 MiniPlayer(
                     viewModel = playerViewModel,

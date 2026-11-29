@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.*
@@ -133,7 +134,7 @@ fun LyricsContent(
                 .systemBarsPadding()
         ) {
             // Header
-            LyricsHeader(isLrcLibMode, onModeChange = { isLrcLibMode = it })
+            LyricsHeader(isLrcLibMode, onModeChange = { isLrcLibMode = it }, onClose = onClose)
 
             // Track Section
             uiState.currentTrack?.let { track ->
@@ -192,34 +193,53 @@ fun LyricsContent(
 
 // --- Internal Components ---
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun LyricsHeader(isLrcLibMode: Boolean, onModeChange: (Boolean) -> Unit) {
-    Row(
+private fun LyricsHeader(isLrcLibMode: Boolean, onModeChange: (Boolean) -> Unit, onClose: () -> Unit) {
+    val localLabel = stringResource(R.string.lyrics_local)
+    val lrcLibLabel = stringResource(R.string.lyrics_lrclib)
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = stringResource(R.string.lyrics),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.Bold
-        )
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.back),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = stringResource(R.string.lyrics),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
 
-        SingleChoiceSegmentedButtonRow {
-            SegmentedButton(
-                selected = !isLrcLibMode,
-                onClick = { onModeChange(false) },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
-            ) { Text(stringResource(R.string.lyrics_local)) }
-            SegmentedButton(
-                selected = isLrcLibMode,
-                onClick = { onModeChange(true) },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
-            ) { Text(stringResource(R.string.lyrics_lrclib)) }
+        ButtonGroup(
+            modifier = Modifier.fillMaxWidth(),
+            overflowIndicator = { menuState ->
+                ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+            }
+        ) {
+            toggleableItem(
+                checked = !isLrcLibMode,
+                label = localLabel,
+                onCheckedChange = { onModeChange(false) },
+                weight = 1f
+            )
+            toggleableItem(
+                checked = isLrcLibMode,
+                label = lrcLibLabel,
+                onCheckedChange = { onModeChange(true) },
+                weight = 1f
+            )
         }
     }
 }

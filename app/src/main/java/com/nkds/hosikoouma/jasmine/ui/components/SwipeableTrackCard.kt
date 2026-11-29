@@ -30,6 +30,7 @@ fun SwipeableTrackCard(
     isSelected: Boolean = false,
     enabled: Boolean = true,
     isManualMarkingEnabled: Boolean = true,
+    onSwipeToRemove: (() -> Unit)? = null,
     trailingContent: @Composable RowScope.() -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
@@ -40,8 +41,12 @@ fun SwipeableTrackCard(
 
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = {
-            if (it == SwipeToDismissBoxValue.StartToEnd && isThresholdReached && enabled) {
-                onSwipeAction()
+            if (isThresholdReached && enabled && !isSelected) {
+                when (it) {
+                    SwipeToDismissBoxValue.StartToEnd -> onSwipeAction()
+                    SwipeToDismissBoxValue.EndToStart -> onSwipeToRemove?.invoke()
+                    SwipeToDismissBoxValue.Settled -> Unit
+                }
                 isThresholdReached = false
             }
             false
@@ -49,13 +54,16 @@ fun SwipeableTrackCard(
         positionalThreshold = { totalDistance -> totalDistance * threshold }
     )
 
-    val currentProgress = if (dismissState.dismissDirection == SwipeToDismissBoxValue.StartToEnd) {
+    val swipeDirection = dismissState.dismissDirection
+    val isSwipeToRemove = swipeDirection == SwipeToDismissBoxValue.EndToStart
+    val currentProgress = if (swipeDirection == SwipeToDismissBoxValue.StartToEnd ||
+        (isSwipeToRemove && onSwipeToRemove != null)) {
         dismissState.progress
     } else 0f
 
-    val reached = currentProgress >= threshold && enabled
+    val reached = currentProgress >= threshold && enabled && !isSelected
 
-    LaunchedEffect(reached) {
+    LaunchedEffect(reached, swipeDirection) {
         if (reached) {
             if (!isThresholdReached) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -69,10 +77,11 @@ fun SwipeableTrackCard(
     SwipeToDismissBox(
         state = dismissState,
         enableDismissFromStartToEnd = enabled && !isSelected, // Disable swipe if selected
-        enableDismissFromEndToStart = false,
+        enableDismissFromEndToStart = enabled && !isSelected && onSwipeToRemove != null,
         backgroundContent = {
             if (enabled && !isSelected) {
-                val activeColor = if (isAddedToQueue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                val isRemoval = isSwipeToRemove || isAddedToQueue
+                val activeColor = if (isRemoval) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
 
                 val bgColor by animateColorAsState(
                     if (isThresholdReached) activeColor.copy(alpha = 0.4f)
@@ -86,13 +95,13 @@ fun SwipeableTrackCard(
                         .padding(vertical = 2.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(bgColor),
-                    contentAlignment = Alignment.CenterStart
+                    contentAlignment = if (isSwipeToRemove) Alignment.CenterEnd else Alignment.CenterStart
                 ) {
                     Icon(
-                        imageVector = if (isAddedToQueue) Icons.Default.PlaylistRemove else Icons.AutoMirrored.Filled.PlaylistAdd,
+                        imageVector = if (isRemoval) Icons.Default.PlaylistRemove else Icons.AutoMirrored.Filled.PlaylistAdd,
                         contentDescription = null,
                         modifier = Modifier
-                            .padding(start = 24.dp)
+                            .padding(horizontal = 24.dp)
                             .graphicsLayer {
                                 val scale = if (isThresholdReached) 1.4f else 1.0f
                                 scaleX = scale

@@ -153,6 +153,11 @@ class CrossfadeManager(
                 nextPlayer.shuffleModeEnabled = shuffleMode
             }
             nextPlayer.repeatMode = repeatMode
+            if (nextPlayer is QueuePlayer) {
+                // The standby seek is not an active-player transition. Consume on its copy only,
+                // so the outgoing player can keep playing the old item throughout the fade.
+                nextPlayer.removeConsumedManualItems(nextPlayer.consumedManualItemIds(sourceIndex, targetIndex))
+            }
             nextPlayer.prepare()
 
             currentPlayer = nextPlayer

@@ -135,6 +135,9 @@ fun QueueContent(
                                     if (track.isManual) onRemoveFromQueue(track)
                                     else onAddToQueue(track)
                                 },
+                                onSwipeToRemove = if (!track.isManual) {
+                                    { onRemoveFromQueue(track) }
+                                } else null,
                                 onClick = { onSkipToItem(track) },
                                 trailingContent = {
                                     Icon(
