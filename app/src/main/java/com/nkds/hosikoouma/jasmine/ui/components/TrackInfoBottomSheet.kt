@@ -1,6 +1,7 @@
 package com.nkds.hosikoouma.jasmine.ui.components
 
 import android.media.MediaMetadataRetriever
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -13,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -30,6 +32,8 @@ import java.util.Locale
 fun TrackInfoBottomSheet(
     track: Track?,
     onDismissRequest: () -> Unit,
+    onArtistClick: (String) -> Unit,
+    onAlbumClick: (String) -> Unit,
     trackViewModel: TrackViewModel = hiltViewModel(),
     telegramCloudViewModel: TelegramCloudViewModel = hiltViewModel()
 ) {
@@ -137,8 +141,22 @@ fun TrackInfoBottomSheet(
             Spacer(modifier = Modifier.height(16.dp))
 
             InfoItem(label = stringResource(R.string.title), value = track.title)
-            InfoItem(label = stringResource(R.string.artist), value = track.artist)
-            InfoItem(label = stringResource(R.string.album), value = track.album)
+            InfoItem(
+                label = stringResource(R.string.artist),
+                value = track.artist,
+                onClick = {
+                    onDismissRequest()
+                    onArtistClick(track.artist)
+                }
+            )
+            InfoItem(
+                label = stringResource(R.string.album),
+                value = track.album,
+                onClick = {
+                    onDismissRequest()
+                    onAlbumClick(track.album)
+                }
+            )
             InfoItem(label = stringResource(R.string.duration), value = formatTime(track.duration))
             
             HorizontalDivider(
@@ -207,8 +225,17 @@ fun TrackInfoBottomSheet(
 }
 
 @Composable
-private fun InfoItem(label: String, value: String) {
-    Column(modifier = Modifier.padding(vertical = 8.dp)) {
+private fun InfoItem(label: String, value: String, onClick: (() -> Unit)? = null) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null && value.isNotBlank()) {
+                    Modifier.clickable(role = Role.Button, onClick = onClick)
+                } else Modifier
+            )
+            .padding(vertical = 8.dp)
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,

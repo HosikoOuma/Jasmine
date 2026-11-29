@@ -1,5 +1,7 @@
 package com.nkds.hosikoouma.jasmine
 
+import android.annotation.SuppressLint
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.PendingIntent
 import android.content.Intent
 import android.media.AudioAttributes as AndroidAudioAttributes
@@ -8,6 +10,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationManagerCompat
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -18,6 +21,8 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -33,6 +38,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import java.nio.charset.Charset
 import androidx.media3.extractor.metadata.icy.IcyInfo
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import android.graphics.Bitmap
@@ -118,7 +124,36 @@ class PlaybackService : MediaSessionService() {
 
         val notificationProvider = DefaultMediaNotificationProvider(this)
         notificationProvider.setSmallIcon(R.drawable.ison_vec)
-        setMediaNotificationProvider(notificationProvider)
+        setListener(object : MediaSessionService.Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                handleForegroundStartNotAllowed()
+            }
+        })
+        setMediaNotificationProvider(object : MediaNotification.Provider by notificationProvider {
+            override fun createNotification(
+                session: MediaSession,
+                mediaButtonPreferences: ImmutableList<CommandButton>,
+                actionFactory: MediaNotification.ActionFactory,
+                onNotificationChangedCallback: MediaNotification.Provider.Callback
+            ): MediaNotification {
+                return notificationProvider.createNotification(
+                    session,
+                    mediaButtonPreferences,
+                    actionFactory
+                ) { notification ->
+                    if (mediaSession === session) {
+                        // Media3 1.5.1's asynchronous artwork callback bypasses its
+                        // foreground-start exception handler. Both players use the main looper.
+                        try {
+                            onNotificationChangedCallback.onNotificationChanged(notification)
+                        } catch (e: ForegroundServiceStartNotAllowedException) {
+                            Log.w("PlaybackService", "Foreground start blocked during artwork update", e)
+                            handleForegroundStartNotAllowed(notification)
+                        }
+                    }
+                }
+            }
+        })
 
         mediaSession = MediaSession.Builder(this, playerA)
             .setSessionActivity(pendingIntent)
@@ -126,6 +161,27 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         restoreQueueToPlayer()
+    }
+
+    @SuppressLint("MissingPermission") // Media-session notifications are exempt from POST_NOTIFICATIONS.
+    private fun handleForegroundStartNotAllowed(notification: MediaNotification? = null) {
+        if (mediaSession == null) return
+
+        if (isPlaybackOngoing()) {
+            // Updating an existing foreground notification does not require restarting the service.
+            notification?.let {
+                NotificationManagerCompat.from(this).notify(it.notificationId, it.notification)
+            }
+            return
+        }
+
+        Log.w("PlaybackService", "Foreground playback start denied; pausing until a user playback action")
+        playOnFocusGain = false
+        crossfadeManager.cancelActiveCrossfade()
+        playerA.pause()
+        playerB.pause()
+        audioManager?.abandonAudioFocusRequest(focusRequest)
+        saveCurrentState(immediate = true)
     }
 
     private fun createPlayer(processor: CrossfadeAudioProcessor, name: String): Player {
@@ -467,6 +523,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(info: MediaSession.ControllerInfo) = mediaSession
 
     override fun onDestroy() {
+        clearListener()
         saveCurrentState(immediate = true)
         saveStateJob?.cancel()
         saveQueueJob?.cancel()

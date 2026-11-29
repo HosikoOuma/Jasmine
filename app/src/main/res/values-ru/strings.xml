@@ -273,7 +273,7 @@
 
     <!-- Permission -->
     <string name="stability_warning_title">ПРИЛОЖЕНИЕ\nНЕСТАБИЛЬНО</string>
-    <string name="stability_warning_text">Приложение навайбкожено через Gemini и сделано для личного пользования. Оно нестабильно и нуждается в проверке, потому Jasmine может выкинуть баги, лаги и прочие невкусные приколы.\n\nО проблемах писать @NekoDosi.</string>
+    <string name="stability_warning_text">Приложение навайбкожено через Gemini и ChatGPT и сделано для личного пользования. Оно нестабильно и нуждается в проверке, потому Jasmine может выкинуть баги, лаги и прочие невкусные приколы.\n\nО проблемах писать @NekoDosi.</string>
     <string name="wait_seconds">Подожди %1$d...</string>
     <string name="accept_risk">Смириться</string>
     <string name="permissions_required">Требуются разрешения</string>

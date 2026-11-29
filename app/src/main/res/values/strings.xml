@@ -273,7 +273,7 @@
 
     <!-- Permission -->
     <string name="stability_warning_title">APPLICATION\nUNSTABLE</string>
-    <string name="stability_warning_text">This application was vibe-coded via Gemini and is intended for personal use. It is unstable and needs testing, so Jasmine might throw bugs, lags, and other unpleasant surprises.\n\nReport issues to @NekoDosi.</string>
+    <string name="stability_warning_text">This application was vibe-coded via Gemini and ChatGPT and is intended for personal use. It is unstable and needs testing, so Jasmine might throw bugs, lags, and other unpleasant surprises.\n\nReport issues to @NekoDosi.</string>
     <string name="wait_seconds">Wait %1$d...</string>
     <string name="accept_risk">Accept</string>
     <string name="permissions_required">Permissions Required</string>

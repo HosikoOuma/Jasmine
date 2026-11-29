@@ -763,7 +763,20 @@ fun PlayerContent(
         }
 
         if (showTrackInfo && uiState.currentTrack != null) {
-            TrackInfoBottomSheet(track = uiState.currentTrack, onDismissRequest = { showTrackInfo = false })
+            TrackInfoBottomSheet(
+                track = uiState.currentTrack,
+                onDismissRequest = { showTrackInfo = false },
+                onArtistClick = { artist ->
+                    val encodedName = URLEncoder.encode(artist, StandardCharsets.UTF_8.toString())
+                    navController.navigate("artist_detail/$encodedName")
+                    closePlayer()
+                },
+                onAlbumClick = { album ->
+                    val encodedName = URLEncoder.encode(album, StandardCharsets.UTF_8.toString())
+                    navController.navigate("album_detail/$encodedName")
+                    closePlayer()
+                }
+            )
         }
 
         if (showShareBottomSheet && uiState.currentTrack != null) {

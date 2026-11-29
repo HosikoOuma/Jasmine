@@ -13,30 +13,24 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.nkds.hosikoouma.jasmine.ui.components.PermissionIntroLayout
 import com.nkds.hosikoouma.jasmine.ui.theme.JasmineTheme
 import kotlinx.coroutines.delay
 
@@ -99,12 +93,13 @@ class PermissionActivity : ComponentActivity() {
 
 @Composable
 fun PermissionScreen(onPermissionsGranted: () -> Unit, onRequestManageStorage: () -> Unit) {
-    var showWarning by remember { mutableStateOf(true) }
-    var secondsLeft by remember { mutableIntStateOf(5) }
+    var introFinished by rememberSaveable { mutableStateOf(false) }
+    var showWarning by rememberSaveable { mutableStateOf(true) }
+    var secondsLeft by rememberSaveable { mutableIntStateOf(5) }
 
     // Таймер для предупреждения
-    LaunchedEffect(showWarning) {
-        if (showWarning) {
+    LaunchedEffect(introFinished, showWarning) {
+        if (introFinished && showWarning) {
             while (secondsLeft > 0) {
                 delay(1000)
                 secondsLeft--
@@ -139,7 +134,7 @@ fun PermissionScreen(onPermissionsGranted: () -> Unit, onRequestManageStorage: (
     }
 
     // --- Russian Stability Dialog ---
-    if (showWarning) {
+    if (introFinished && showWarning) {
         AlertDialog(
             onDismissRequest = { /* Не позволяем закрыть тапом вне */ },
             icon = { Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.error) },
@@ -181,46 +176,11 @@ fun PermissionScreen(onPermissionsGranted: () -> Unit, onRequestManageStorage: (
                 )
             )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp)
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceEvenly
+        PermissionIntroLayout(
+            appName = stringResource(R.string.app_name),
+            introFinished = introFinished,
+            onIntroFinished = { introFinished = true }
         ) {
-            // App Logo Section
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Surface(
-                    modifier = Modifier
-                        .size(140.dp)
-                        .clip(CircleShape),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                    tonalElevation = 8.dp
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ison_vec),
-                            contentDescription = stringResource(R.string.app_name),
-                            modifier = Modifier.size(100.dp),
-                            contentScale = ContentScale.Fit
-                        )
-                    }
-                }
-                
-                Spacer(modifier = Modifier.height(24.dp))
-                
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.displaySmall.copy(
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 2.sp
-                    ),
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
             // Info Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -261,9 +221,12 @@ fun PermissionScreen(onPermissionsGranted: () -> Unit, onRequestManageStorage: (
                 }
             }
 
+            Spacer(modifier = Modifier.height(32.dp))
+
             // Action Button
             Button(
                 onClick = { launcher.launch(permissionsToRequest) },
+                enabled = introFinished && !showWarning,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(64.dp),

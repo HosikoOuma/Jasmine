@@ -64,6 +64,7 @@ import com.nkds.hosikoouma.jasmine.viewmodels.MaintenanceViewModel
 import com.nkds.hosikoouma.jasmine.viewmodels.TrackViewModel
 import android.content.Intent
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
@@ -891,6 +892,19 @@ private fun MainDialogs(
     }
 
     if (showTrackInfoForSelection != null) {
-        TrackInfoBottomSheet(track = showTrackInfoForSelection, onDismissRequest = { onDismissTrackInfo() })
+        TrackInfoBottomSheet(
+            track = showTrackInfoForSelection,
+            onDismissRequest = onDismissTrackInfo,
+            onArtistClick = { artist ->
+                onClearSelection()
+                val encodedName = URLEncoder.encode(artist, StandardCharsets.UTF_8.toString())
+                navController.navigate("artist_detail/$encodedName")
+            },
+            onAlbumClick = { album ->
+                onClearSelection()
+                val encodedName = URLEncoder.encode(album, StandardCharsets.UTF_8.toString())
+                navController.navigate("album_detail/$encodedName")
+            }
+        )
     }
 }
