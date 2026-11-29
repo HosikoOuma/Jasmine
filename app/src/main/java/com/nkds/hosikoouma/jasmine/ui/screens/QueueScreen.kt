@@ -21,6 +21,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nkds.hosikoouma.jasmine.R
+import com.nkds.hosikoouma.jasmine.core.utils.MovedListView
 import com.nkds.hosikoouma.jasmine.datamodels.Track
 import com.nkds.hosikoouma.jasmine.ui.components.SwipeableTrackCard
 import com.nkds.hosikoouma.jasmine.ui.components.TrackCard
@@ -36,6 +37,7 @@ fun QueueScreen(
 ) {
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
+    val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
 
     QueueContent(
@@ -46,7 +48,8 @@ fun QueueScreen(
         onMoveTrack = viewModel::moveTrack,
         onRemoveFromQueue = viewModel::removeFromQueue,
         onAddToQueue = { viewModel.addToQueue(it, showToast = true) },
-        onSkipToItem = viewModel::skipToQueueTrack
+        onSkipToItem = viewModel::skipToQueueTrack,
+        currentQueueIndex = currentQueueIndex
     )
 }
 
@@ -59,21 +62,23 @@ fun QueueContent(
     onMoveTrack: (Track, Track) -> Unit,
     onRemoveFromQueue: (Track) -> Unit,
     onAddToQueue: (Track) -> Unit,
-    onSkipToItem: (Track) -> Unit
+    onSkipToItem: (Track) -> Unit,
+    currentQueueIndex: Int = -1
 ) {
-    val currentIndex by remember(playlist, currentTrack) {
-        derivedStateOf { playlist.indexOfFirst { it.uid == currentTrack?.uid } }
-    }
+    val currentIndex = currentQueueIndex.takeIf {
+        it >= 0 && playlist.getOrNull(it)?.uid == currentTrack?.uid
+    } ?: -1
     
     // Локальный список для мгновенного перемещения без лагов
-    val localUpNext = remember(playlist, currentIndex) {
-        (
+    var localUpNext by remember(playlist, currentIndex) {
+        mutableStateOf(
             if (currentIndex != -1 && currentIndex < playlist.size - 1) {
                 playlist.subList(currentIndex + 1, playlist.size)
             } else if (currentIndex == -1 && playlist.isNotEmpty()) {
                 playlist // Если текущий трек не найден в списке (например, радио), показываем всё
-            } else emptyList()
-        ).toMutableStateList()
+            } else emptyList(),
+            referentialEqualityPolicy()
+        )
     }
     var dragFromIndex by remember(playlist, currentIndex) { mutableStateOf<Int?>(null) }
     var dragToIndex by remember(playlist, currentIndex) { mutableStateOf<Int?>(null) }
@@ -104,10 +109,10 @@ fun QueueContent(
             val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
                 if (dragFromIndex == null) {
                     dragFromIndex = from.index
-                    dragOriginalOrder = localUpNext.toList()
+                    dragOriginalOrder = localUpNext
                 }
                 dragToIndex = to.index
-                localUpNext.add(to.index, localUpNext.removeAt(from.index))
+                localUpNext = MovedListView(dragOriginalOrder!!, dragFromIndex!!, to.index)
             }
 
             LazyColumn(

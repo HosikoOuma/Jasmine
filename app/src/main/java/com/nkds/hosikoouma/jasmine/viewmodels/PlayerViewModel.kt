@@ -87,6 +87,9 @@ class PlayerViewModel @Inject constructor(
     private val _playlist = MutableStateFlow<List<Track>>(emptyList())
     val playlist = _playlist.asStateFlow()
 
+    private val _currentQueueIndex = MutableStateFlow(-1)
+    val currentQueueIndex = _currentQueueIndex.asStateFlow()
+
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying = _isPlaying.asStateFlow()
 
@@ -153,6 +156,7 @@ class PlayerViewModel @Inject constructor(
     private var lyricsJob: Job? = null
     private var lastLoadedTrackId: String? = null
     private var playlistIndexByUid: Map<String, Int> = emptyMap()
+    private var queuePositionByUid: Map<String, Int> = emptyMap()
     private var playlistTrackByUid: Map<String, Track> = emptyMap()
     private var playlistItemByUid: Map<String, MediaItem> = emptyMap()
 
@@ -307,6 +311,8 @@ class PlayerViewModel @Inject constructor(
             resetCurrentTrackState()
             return
         }
+
+        _currentQueueIndex.value = queuePositionByUid[mediaItem.mediaId] ?: -1
         
         val extras = mediaItem.mediaMetadata.extras
         val isRadio = extras?.getBoolean("isRadio") ?: (mediaItem.mediaId.startsWith("radio_"))
@@ -355,6 +361,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun resetCurrentTrackState() {
+        _currentQueueIndex.value = -1
         _currentTrack.value = null
         _isRadioMode.value = false
         _currentRadioStation.value = null
@@ -377,32 +384,51 @@ class PlayerViewModel @Inject constructor(
             delay(40)
             val previousTracks = playlistTrackByUid
             val previousItems = playlistItemByUid
+            val previousIndices = playlistIndexByUid
+            val previousQueue = _playlist.value
             val snapshot = withContext(Dispatchers.Default) {
                 val order = PlaybackOrder.indices(timeline, shuffle)
                 val window = Timeline.Window()
+                // Swapping crossfade players can announce the same queue again. Avoid
+                // allocating every track/index map again on an ordinary track transition.
+                if (previousQueue.size == order.size && order.indices.all { position ->
+                        ensureActive()
+                        val index = order[position]
+                        val item = timeline.getWindow(index, window).mediaItem
+                        previousQueue[position].uid == item.mediaId &&
+                            previousItems[item.mediaId] === item && previousIndices[item.mediaId] == index
+                    }) {
+                    return@withContext null
+                }
                 val tracks = ArrayList<Track>(order.size)
                 val indices = HashMap<String, Int>(order.size)
+                val positions = HashMap<String, Int>(order.size)
                 val tracksByUid = HashMap<String, Track>(order.size)
                 val itemsByUid = HashMap<String, MediaItem>(order.size)
-                for (index in order) {
+                for (position in order.indices) {
                     ensureActive()
+                    val index = order[position]
                     val item = timeline.getWindow(index, window).mediaItem
                     val uid = item.mediaId
                     val track = previousTracks[uid]?.takeIf { previousItems[uid] === item }
                         ?: mediaToTrack(item)
                     tracks.add(track)
                     indices[uid] = index
+                    positions[uid] = position
                     tracksByUid[uid] = track
                     itemsByUid[uid] = item
                 }
-                PlaylistSnapshot(tracks, indices, tracksByUid, itemsByUid)
+                PlaylistSnapshot(tracks, indices, positions, tracksByUid, itemsByUid)
             }
-            playlistIndexByUid = snapshot.indices
-            playlistTrackByUid = snapshot.tracksByUid
-            playlistItemByUid = snapshot.itemsByUid
-            // StateFlow's list equality check may also be linear.
-            withContext(Dispatchers.Default) {
-                _playlist.value = snapshot.tracks
+            if (snapshot != null) {
+                playlistIndexByUid = snapshot.indices
+                queuePositionByUid = snapshot.positions
+                playlistTrackByUid = snapshot.tracksByUid
+                playlistItemByUid = snapshot.itemsByUid
+                // StateFlow's list equality check may also be linear.
+                withContext(Dispatchers.Default) {
+                    _playlist.value = snapshot.tracks
+                }
             }
             updateCurrentTrack(controller.currentMediaItem)
         }
@@ -411,6 +437,7 @@ class PlayerViewModel @Inject constructor(
     private data class PlaylistSnapshot(
         val tracks: List<Track>,
         val indices: Map<String, Int>,
+        val positions: Map<String, Int>,
         val tracksByUid: Map<String, Track>,
         val itemsByUid: Map<String, MediaItem>
     )
@@ -441,6 +468,8 @@ class PlayerViewModel @Inject constructor(
     private fun clearPlaylistSnapshot() {
         updatePlaylistJob?.cancel()
         playlistIndexByUid = emptyMap()
+        queuePositionByUid = emptyMap()
+        _currentQueueIndex.value = -1
         playlistTrackByUid = emptyMap()
         playlistItemByUid = emptyMap()
         _playlist.value = emptyList()

@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
@@ -85,6 +86,7 @@ data class PlayerUiState(
     val playbackSpeed: Float = 1f,
     val playbackPitch: Float = 1f,
     val playlist: List<Track> = emptyList(),
+    val currentQueueIndex: Int = 0,
     val sourceName: String? = null,
     val controlsOrder: List<String> = listOf("shuffle", "previous", "play_pause", "next", "repeat")
 )
@@ -111,6 +113,7 @@ fun PlayerScreen(
     val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
     val playbackPitch by viewModel.playbackPitch.collectAsStateWithLifecycle()
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
+    val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
     val currentSource by viewModel.currentSource.collectAsStateWithLifecycle()
 
     val settingsViewModel: SettingsViewModel = viewModel()
@@ -129,6 +132,7 @@ fun PlayerScreen(
         playbackSpeed = playbackSpeed,
         playbackPitch = playbackPitch,
         playlist = playlist,
+        currentQueueIndex = currentQueueIndex,
         sourceName = currentSource,
         controlsOrder = settings.playerControlsOrder
     )
@@ -224,24 +228,32 @@ fun PlayerContent(
     )
 
     // Pager State & Sync
-    val currentIndex = remember(uiState.currentTrack, uiState.playlist) {
-        uiState.playlist.indexOfFirst { it.uid == uiState.currentTrack?.uid }.coerceAtLeast(0)
-    }
+    val currentIndex = uiState.currentQueueIndex.coerceAtLeast(0)
     
     val pagerState = rememberPagerState(
         initialPage = currentIndex,
         pageCount = { uiState.playlist.size.coerceAtLeast(1) }
     )
 
-    LaunchedEffect(currentIndex) {
-        if (pagerState.currentPage != currentIndex) {
+    val isCoverDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    var wasCoverDragged by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentIndex, uiState.currentTrack?.uid, uiState.playlist.getOrNull(currentIndex)?.uid) {
+        if (uiState.playlist.getOrNull(currentIndex)?.uid == uiState.currentTrack?.uid &&
+            pagerState.currentPage != currentIndex) {
+            wasCoverDragged = false
             pagerState.scrollToPage(currentIndex)
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
-        if (!pagerState.isScrollInProgress && pagerState.currentPage != currentIndex && uiState.playlist.isNotEmpty()) {
-            onSkipToItem(pagerState.currentPage)
+    LaunchedEffect(isCoverDragged, pagerState.isScrollInProgress) {
+        if (isCoverDragged) wasCoverDragged = true
+        if (wasCoverDragged && !isCoverDragged && !pagerState.isScrollInProgress) {
+            wasCoverDragged = false
+            val page = pagerState.settledPage
+            if (page != currentIndex && page in uiState.playlist.indices) {
+                onSkipToItem(page)
+            }
         }
     }
 
@@ -324,7 +336,7 @@ fun PlayerContent(
         HorizontalPager(
             state = mainPagerState,
             modifier = Modifier.fillMaxSize(),
-            beyondViewportPageCount = 1,
+            beyondViewportPageCount = 0,
             userScrollEnabled = !isAnySheetShown
         ) { page ->
             when (page) {

@@ -3,8 +3,9 @@ package com.nkds.hosikoouma.jasmine.core
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.Timeline
 import com.nkds.hosikoouma.jasmine.CrossfadeAudioProcessor
+import com.nkds.hosikoouma.jasmine.core.utils.ListReplacement
 import com.nkds.hosikoouma.jasmine.core.utils.PlaybackOrder
 import kotlinx.coroutines.*
 
@@ -21,6 +22,7 @@ class CrossfadeManager(
         private set
 
     private var fadeJob: Job? = null
+    private var preparationJob: Job? = null
     private var crossfadeCheckJob: Job? = null
 
     var isEnabled = true
@@ -30,6 +32,8 @@ class CrossfadeManager(
 
     fun cancelActiveCrossfade() {
         if (!isCrossfading) return
+        preparationJob?.cancel()
+        preparationJob = null
         fadeJob?.cancel()
         fadeJob = null
 
@@ -89,22 +93,7 @@ class CrossfadeManager(
         val nextProcessor = if (nextPlayer == playerA) processorA else processorB
         val oldProcessor = if (oldPlayer == playerA) processorA else processorB
 
-        val currentRepeatMode = oldPlayer.repeatMode
-        val currentShuffleMode = oldPlayer.shuffleModeEnabled
-
-        val nextIndex = when {
-            currentRepeatMode == Player.REPEAT_MODE_ONE -> oldPlayer.currentMediaItemIndex
-            oldPlayer.nextMediaItemIndex != C.INDEX_UNSET -> oldPlayer.nextMediaItemIndex
-            currentRepeatMode == Player.REPEAT_MODE_ALL -> 0
-            else -> -1
-        }
-
-        if (nextIndex == -1) {
-            isCrossfading = false
-            return
-        }
-
-        serviceScope.launch {
+        preparationJob = serviceScope.launch {
             delay(150) // Стабилизация
 
             if (!isActive || oldPlayer != currentPlayer || !oldPlayer.isPlaying) {
@@ -112,40 +101,78 @@ class CrossfadeManager(
                 return@launch
             }
 
-            withContext(Dispatchers.Main) {
-                // The queue may have changed during stabilization. Transfer one current
-                // snapshot, including its shuffle order, instead of generating a new order.
-                val repeatMode = oldPlayer.repeatMode
-                val shuffleMode = oldPlayer.shuffleModeEnabled
-                val targetIndex = if (repeatMode == Player.REPEAT_MODE_ONE) {
-                    oldPlayer.currentMediaItemIndex
-                } else oldPlayer.nextMediaItemIndex
-                if (targetIndex == C.INDEX_UNSET) {
-                    isCrossfading = false
-                    return@withContext
-                }
-                val timeline = oldPlayer.currentTimeline
-                val window = androidx.media3.common.Timeline.Window()
-                val allItems = List(timeline.windowCount) { timeline.getWindow(it, window).mediaItem }
-                val order = PlaybackOrder.indices(timeline, shuffleMode)
-                nextProcessor.setVolumeScale(0f)
-                nextPlayer.setMediaItems(allItems, targetIndex, 0L)
-                if (nextPlayer is QueuePlayer) {
-                    nextPlayer.restorePlaybackOrder(shuffleMode, order)
-                } else {
-                    nextPlayer.shuffleModeEnabled = shuffleMode
-                }
-                nextPlayer.repeatMode = repeatMode
-                nextPlayer.prepare()
-
-                currentPlayer = nextPlayer
-                onPlayerSwapped(nextPlayer)
-
-                nextPlayer.play()
-
-                startFadeAnimation(oldPlayer, oldProcessor, nextProcessor)
+            val repeatMode = oldPlayer.repeatMode
+            val shuffleMode = oldPlayer.shuffleModeEnabled
+            val sourceIndex = oldPlayer.currentMediaItemIndex
+            val targetIndex = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                sourceIndex
+            } else oldPlayer.nextMediaItemIndex
+            if (targetIndex == C.INDEX_UNSET) {
+                isCrossfading = false
+                return@launch
             }
+
+            val sourceTimeline = oldPlayer.currentTimeline
+            val standbyTimeline = nextPlayer.currentTimeline
+            val transfer = withContext(Dispatchers.Default) {
+                val sourceItems = timelineItems(sourceTimeline)
+                val standbyItems = timelineItems(standbyTimeline)
+                val replacement = ListReplacement.between(standbyItems, sourceItems)
+                ensureActive()
+                val items = replacement?.let { change ->
+                    List(change.newEndIndex - change.fromIndex) { offset ->
+                        ensureActive()
+                        sourceItems[change.fromIndex + offset]
+                    }
+                }.orEmpty()
+                val order = if (shuffleMode) PlaybackOrder.indices(sourceTimeline, true) else IntArray(0)
+                val updateOrder = shuffleMode && (replacement != null ||
+                    !order.contentEquals(PlaybackOrder.indices(standbyTimeline, true)))
+                QueueTransfer(replacement, items, order, updateOrder)
+            }
+
+            // Player access stays on its application thread. Discard a stale preparation
+            // if a user command or a timeline update happened while computing the diff.
+            if (oldPlayer != currentPlayer || !oldPlayer.isPlaying ||
+                oldPlayer.currentMediaItemIndex != sourceIndex ||
+                oldPlayer.repeatMode != repeatMode || oldPlayer.shuffleModeEnabled != shuffleMode ||
+                oldPlayer.currentTimeline !== sourceTimeline || nextPlayer.currentTimeline !== standbyTimeline) {
+                isCrossfading = false
+                scheduleCrossfade()
+                return@launch
+            }
+
+            nextProcessor.setVolumeScale(0f)
+            transfer.replacement?.let { change ->
+                nextPlayer.replaceMediaItems(change.fromIndex, change.oldEndIndex, transfer.items)
+            }
+            nextPlayer.seekTo(targetIndex, 0L)
+            if (nextPlayer is QueuePlayer) {
+                nextPlayer.restorePlaybackOrder(shuffleMode, transfer.order, transfer.updateOrder)
+            } else {
+                nextPlayer.shuffleModeEnabled = shuffleMode
+            }
+            nextPlayer.repeatMode = repeatMode
+            nextPlayer.prepare()
+
+            currentPlayer = nextPlayer
+            onPlayerSwapped(nextPlayer)
+            nextPlayer.play()
+            startFadeAnimation(oldPlayer, oldProcessor, nextProcessor)
         }
+    }
+
+    private data class QueueTransfer(
+        val replacement: ListReplacement?,
+        val items: List<MediaItem>,
+        val order: IntArray,
+        val updateOrder: Boolean
+    )
+
+    private fun timelineItems(timeline: Timeline): List<MediaItem> = object : AbstractList<MediaItem>() {
+        private val window = Timeline.Window()
+        override val size: Int get() = timeline.windowCount
+        override fun get(index: Int): MediaItem = timeline.getWindow(index, window).mediaItem
     }
 
     private fun startFadeAnimation(
@@ -176,6 +203,7 @@ class CrossfadeManager(
 
     fun release() {
         crossfadeCheckJob?.cancel()
+        preparationJob?.cancel()
         fadeJob?.cancel()
         processorA.release()
         processorB.release()
