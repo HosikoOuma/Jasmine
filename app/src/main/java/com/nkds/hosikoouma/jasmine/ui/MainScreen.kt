@@ -41,6 +41,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -438,7 +439,12 @@ private fun MainContent(
                             )
                             LaunchedEffect(Unit) { focusRequester.requestFocus() }
                         } else {
-                            Text(dynamicTitle)
+                            val collapsedFraction = scrollBehavior.state.collapsedFraction.coerceIn(0f, 1f)
+                            val titleFontSize = 36f + (22f - 36f) * collapsedFraction
+                            Text(
+                                text = dynamicTitle,
+                                style = LocalTextStyle.current.copy(fontSize = titleFontSize.sp)
+                            )
                         }
                     },
                     navigationIcon = {

@@ -854,9 +854,22 @@ fun PlaybackControlsSection(
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val skipSize = if (maxWidth >= 304.dp) 52.dp else 48.dp
-        val gap = if (maxWidth >= 288.dp) 4.dp else 2.dp
-        val playSize = (maxWidth - skipSize * 2 - 96.dp - gap * 4).coerceIn(72.dp, 88.dp)
+        val visibleControls = controlsOrder.filter { it in actions }.distinct()
+        val controlCount = visibleControls.size.coerceAtLeast(1)
+        val gap = when {
+            maxWidth >= 288.dp -> 4.dp
+            maxWidth >= 260.dp -> 2.dp
+            else -> 0.dp
+        }
+        val baseButtonSize = ((maxWidth - gap * (controlCount - 1)) / controlCount)
+            .coerceAtMost(48.dp)
+            .coerceAtLeast(1.dp)
+        val skipCount = visibleControls.count { it == "previous" || it == "next" }
+        val standardCount = controlCount - skipCount - if ("play_pause" in visibleControls) 1 else 0
+        val skipSize = if (maxWidth >= 304.dp) 52.dp else baseButtonSize
+        val playSize = (
+            maxWidth - gap * (controlCount - 1) - skipSize * skipCount - baseButtonSize * standardCount
+        ).coerceIn(baseButtonSize, 88.dp)
 
         ButtonGroup(
             modifier = Modifier.fillMaxWidth().height(88.dp),
@@ -865,7 +878,7 @@ fun PlaybackControlsSection(
             horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            controlsOrder.filter { it in actions }.distinct().forEach { control ->
+            visibleControls.forEach { control ->
                 val onClick = {
                     VibrationUtils.performLongPressHaptic(haptic)
                     actions.getValue(control).invoke()
@@ -882,9 +895,9 @@ fun PlaybackControlsSection(
                             )
                             val isPlay = control == "play_pause"
                             val isSkip = control == "previous" || control == "next"
-                            val buttonSize = if (isPlay) playSize else if (isSkip) skipSize else 48.dp
+                            val buttonSize = if (isPlay) playSize else if (isSkip) skipSize else baseButtonSize
                             val buttonModifier = Modifier
-                                .animateWidth(interactionSource, compressionLimit = (buttonSize - 48.dp).coerceAtMost(4.dp))
+                                .animateWidth(interactionSource, compressionLimit = (buttonSize - 48.dp).coerceIn(0.dp, 4.dp))
                                 .size(buttonSize)
                                 .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
 
