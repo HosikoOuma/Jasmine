@@ -34,7 +34,7 @@ import com.nkds.hosikoouma.jasmine.core.models.AppFontFamily
 import com.nkds.hosikoouma.jasmine.core.models.DarkMode
 import com.nkds.hosikoouma.jasmine.core.models.ProgressBarStyle
 import com.nkds.hosikoouma.jasmine.datamodels.Screen
-import com.nkds.hosikoouma.jasmine.ui.components.JasmineProgressBar
+import com.nkds.hosikoouma.jasmine.ui.components.PlayerSeekBar
 import com.nkds.hosikoouma.jasmine.ui.components.SettingsClickableItem
 import com.nkds.hosikoouma.jasmine.ui.components.SettingsSelectionDialog
 import com.nkds.hosikoouma.jasmine.ui.components.SettingsSwitchItem
@@ -120,23 +120,14 @@ fun AppearanceSettingsContent(
             currentValue = settings.progressBarStyle.name.lowercase().replaceFirstChar { it.uppercase() },
             onClick = { showStyleDialog = true }
         ) {
-            if (settings.progressBarStyle == ProgressBarStyle.STANDARD) {
-                Slider(
-                    value = 0.6f,
-                    onValueChange = {},
-                    modifier = Modifier.padding(vertical = 8.dp)
-                )
-            } else {
-                JasmineProgressBar(
-                    value = 0.6f,
-                    onValueChange = {},
-                    onValueChangeFinished = {},
-                    valueRange = 0f..1f,
-                    style = settings.progressBarStyle,
-                    isPlaying = true,
-                    modifier = Modifier.padding(vertical = 8.dp)
-                )
-            }
+            PlayerSeekBar(
+                progress = 60_000L,
+                duration = 100_000L,
+                style = settings.progressBarStyle,
+                isPlaying = true,
+                onSeek = {},
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
         }
 
         // --- ПРЕВЬЮ ПАЛИТРЫ ---

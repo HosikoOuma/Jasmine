@@ -41,10 +41,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -199,6 +201,13 @@ private fun PlayerSeekTrack(
 
     if (style == ProgressBarStyle.WAVE) {
         var waveIsMoving by remember { mutableStateOf(isPlaying) }
+        val density = LocalDensity.current
+        val waveStroke = remember(density) {
+            with(density) { Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round) }
+        }
+        val trackStroke = remember(density) {
+            with(density) { Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round) }
+        }
         LaunchedEffect(isPlaying) {
             if (isPlaying) {
                 waveIsMoving = true
@@ -217,7 +226,7 @@ private fun PlayerSeekTrack(
                 progress = { fraction },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(12.dp)
+                    .height(16.dp)
                     // Slider supplies the seek semantics; the track is only its visual content.
                     .clearAndSetSemantics { }
                     .drawWithContent {
@@ -234,6 +243,8 @@ private fun PlayerSeekTrack(
                     },
                 color = activeColor,
                 trackColor = inactiveColor,
+                stroke = waveStroke,
+                trackStroke = trackStroke,
                 gapSize = 6.dp,
                 amplitude = { if (isPlaying) 1f else 0f },
                 waveSpeed = if (waveIsMoving) WavyProgressIndicatorDefaults.LinearDeterminateWavelength else 0.dp

@@ -11,6 +11,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -507,7 +508,21 @@ fun PlayerContent(
 
                         Spacer(modifier = Modifier.weight(0.3f))
 
-                        TrackInfoSection(title = uiState.currentTrack?.title, artist = uiState.currentTrack?.artist)
+                        TrackInfoSection(
+                            title = uiState.currentTrack?.title,
+                            artist = uiState.currentTrack?.artist,
+                            onArtistClick = if (isInteractionEnabled && !isBackingPlayer) {
+                                {
+                                    uiState.currentTrack?.artist
+                                        ?.takeIf(String::isNotBlank)
+                                        ?.let { artist ->
+                                            val encoded = URLEncoder.encode(artist, StandardCharsets.UTF_8.toString())
+                                            navController.navigate("artist_detail/$encoded")
+                                            closePlayer()
+                                        }
+                                }
+                            } else null
+                        )
 
                         PlaybackProgressSection(
                             currentTrack = uiState.currentTrack,
@@ -763,11 +778,21 @@ fun PlayerContent(
 // --- Internal Components ---
 
 @Composable
-fun TrackInfoSection(title: String?, artist: String?) {
+fun TrackInfoSection(title: String?, artist: String?, onArtistClick: (() -> Unit)? = null) {
     Column(modifier = Modifier.fillMaxWidth().height(72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title ?: stringResource(R.string.unknown_title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.basicMarquee())
         Spacer(modifier = Modifier.height(4.dp))
-        Text(artist ?: stringResource(R.string.unknown_artist), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.basicMarquee())
+        val canOpenArtist = artist?.isNotBlank() == true && onArtistClick != null
+        Text(
+            text = artist ?: stringResource(R.string.unknown_artist),
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (canOpenArtist) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier
+                .basicMarquee()
+                .clickable(enabled = canOpenArtist) { onArtistClick?.invoke() }
+        )
     }
 }
 
