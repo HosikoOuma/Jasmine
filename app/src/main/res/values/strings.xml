@@ -162,6 +162,8 @@
     <string name="layout_customization">Layout &amp; Customization</string>
     <string name="show_playlist_panel">Playlist Panel</string>
     <string name="show_playlist_panel_desc">Show playlists above the track list</string>
+    <string name="show_lyrics_playback_panel">Lyrics Playback Panel</string>
+    <string name="show_lyrics_playback_panel_desc">Show the seek bar and playback controls on the lyrics screen</string>
     <string name="nav_bar_items">Navigation Bar Items</string>
     <string name="nav_bar_items_desc">Reorder or hide navigation tabs</string>
     <string name="player_controls_order">Player Controls Order</string>
@@ -245,6 +247,7 @@
     <!-- Lyrics -->
     <string name="no_lyrics_lrclib">No lyrics found on LRCLIB.</string>
     <string name="no_lyrics_local">No local lyrics found.</string>
+    <string name="lyrics_retry">Try again</string>
     <string name="lyrics_follow_current">Current moment</string>
 
     <!-- Navigation -->

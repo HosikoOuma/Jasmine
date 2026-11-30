@@ -72,6 +72,7 @@ fun JasmineThemeWrapper(
         AppFontFamily.GOOGLE_SANS -> GoogleSans
         AppFontFamily.JETBRAINS_MONO -> JetBrainsMonoNerd
         AppFontFamily.NUNITO -> Nunito
+        AppFontFamily.UNBOUNDED -> Unbounded
         AppFontFamily.DEFAULT -> androidx.compose.ui.text.font.FontFamily.Default
     }
     

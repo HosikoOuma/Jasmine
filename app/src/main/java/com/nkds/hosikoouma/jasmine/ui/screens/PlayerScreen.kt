@@ -887,7 +887,7 @@ fun PlaybackControlsSection(
         ButtonGroup(
             modifier = Modifier.fillMaxWidth().height(88.dp),
             overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
-            expandedRatio = 0.06f,
+            expandedRatio = 0.16f,
             horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -901,16 +901,34 @@ fun PlaybackControlsSection(
                         key(control) {
                             val interactionSource = remember { MutableInteractionSource() }
                             val isPressed by interactionSource.collectIsPressedAsState()
-                            val pressScale by animateFloatAsState(
-                                targetValue = if (isPressed) 0.95f else 1f,
-                                animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
-                                label = "${control}PressScale"
-                            )
                             val isPlay = control == "play_pause"
                             val isSkip = control == "previous" || control == "next"
+                            val isPrimaryControl = isPlay || isSkip
+                            val pressScale by animateFloatAsState(
+                                targetValue = if (isPressed) {
+                                    if (isPrimaryControl) 0.92f else 0.95f
+                                } else 1f,
+                                animationSpec = spring(
+                                    dampingRatio = if (isPrimaryControl) 0.5f else 0.75f,
+                                    stiffness = if (isPrimaryControl) 420f else Spring.StiffnessMedium
+                                ),
+                                label = "${control}PressScale"
+                            )
+                            val iconRotation by animateFloatAsState(
+                                targetValue = when {
+                                    !isPressed || !isSkip -> 0f
+                                    control == "previous" -> -12f
+                                    else -> 12f
+                                },
+                                animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+                                label = "${control}IconRotation"
+                            )
                             val buttonSize = if (isPlay) playSize else if (isSkip) skipSize else baseButtonSize
                             val buttonModifier = Modifier
-                                .animateWidth(interactionSource, compressionLimit = (buttonSize - 48.dp).coerceIn(0.dp, 4.dp))
+                                .animateWidth(
+                                    interactionSource,
+                                    compressionLimit = (buttonSize - 48.dp).coerceIn(0.dp, if (isPrimaryControl) 10.dp else 4.dp)
+                                )
                                 .size(buttonSize)
                                 .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
 
@@ -918,7 +936,7 @@ fun PlaybackControlsSection(
                                 "play_pause" -> {
                                     val cornerPercent by animateIntAsState(
                                         targetValue = if (isPressed) 35 else if (isPlaying) 50 else 28,
-                                        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+                                        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
                                         label = "playPauseCorner"
                                     )
                                     FilledIconButton(
@@ -927,11 +945,23 @@ fun PlaybackControlsSection(
                                         interactionSource = interactionSource,
                                         shape = RoundedCornerShape(cornerPercent)
                                     ) {
-                                        Icon(
-                                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = labels.getValue(control),
-                                            modifier = Modifier.size(40.dp)
-                                        )
+                                        AnimatedContent(
+                                            targetState = isPlaying,
+                                            transitionSpec = {
+                                                (fadeIn(tween(100)) + scaleIn(
+                                                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+                                                    initialScale = 0.65f
+                                                ) + slideInVertically { it / 3 }) togetherWith
+                                                    (fadeOut(tween(80)) + scaleOut(targetScale = 0.7f) + slideOutVertically { -it / 4 })
+                                            },
+                                            label = "playerPlayPauseIcon"
+                                        ) { playing ->
+                                            Icon(
+                                                if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = labels.getValue(control),
+                                                modifier = Modifier.size(40.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 "shuffle" -> FilledTonalIconToggleButton(
@@ -987,7 +1017,7 @@ fun PlaybackControlsSection(
                                     Icon(
                                         if (control == "previous") Icons.Rounded.SkipPrevious else Icons.Rounded.SkipNext,
                                         labels.getValue(control),
-                                        Modifier.size(32.dp)
+                                        Modifier.size(32.dp).graphicsLayer { rotationZ = iconRotation }
                                     )
                                 }
                             }

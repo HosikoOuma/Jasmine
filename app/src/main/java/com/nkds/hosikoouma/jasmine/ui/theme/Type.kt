@@ -34,12 +34,25 @@ val Nunito = FontFamily(
     Font(R.font.nunito_black, FontWeight.Black)
 )
 
+// Unbounded
+val Unbounded = FontFamily(
+    Font(R.font.unbounded_extra_light, FontWeight.ExtraLight),
+    Font(R.font.unbounded_light, FontWeight.Light),
+    Font(R.font.unbounded_regular, FontWeight.Normal),
+    Font(R.font.unbounded_medium, FontWeight.Medium),
+    Font(R.font.unbounded_semi_bold, FontWeight.SemiBold),
+    Font(R.font.unbounded_bold, FontWeight.Bold),
+    Font(R.font.unbounded_extra_bold, FontWeight.ExtraBold),
+    Font(R.font.unbounded_black, FontWeight.Black)
+)
+
 fun getTypography(appFont: AppFontFamily): Typography {
     val fontFamily = when(appFont) {
         AppFontFamily.DEFAULT -> FontFamily.Default
         AppFontFamily.GOOGLE_SANS -> GoogleSans
         AppFontFamily.JETBRAINS_MONO -> JetBrainsMonoNerd
         AppFontFamily.NUNITO -> Nunito
+        AppFontFamily.UNBOUNDED -> Unbounded
     }
     return getTypography(fontFamily)
 }

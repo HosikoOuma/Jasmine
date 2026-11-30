@@ -32,6 +32,7 @@ data class SettingsState(
     val manageAudioFocus: Boolean = true,
     val language: String = "default",
     val showPlaylistPanel: Boolean = true,
+    val showLyricsPlaybackPanel: Boolean = true,
     val isLoaded: Boolean = false
 )
 
@@ -59,7 +60,8 @@ class SettingsViewModel @Inject constructor(
         repository.playerControlsOrder,
         repository.manageAudioFocus,
         repository.language,
-        repository.showPlaylistPanel
+        repository.showPlaylistPanel,
+        repository.showLyricsPlaybackPanel
     ) { args ->
         SettingsState(
             isCrossfadeEnabled = args[0] as Boolean,
@@ -80,6 +82,7 @@ class SettingsViewModel @Inject constructor(
             manageAudioFocus = args[15] as Boolean,
             language = args[16] as String,
             showPlaylistPanel = args[17] as Boolean,
+            showLyricsPlaybackPanel = args[18] as Boolean,
             isLoaded = true
         )
     }.stateIn(
@@ -103,6 +106,7 @@ class SettingsViewModel @Inject constructor(
     fun setUseAlbumArtColor(enabled: Boolean) = launchUpdate { repository.setUseAlbumArtColor(enabled) }
     fun setSeedColor(color: Int) = launchUpdate { repository.setSeedColor(color) }
     fun setShowPlaylistPanel(enabled: Boolean) = launchUpdate { repository.setShowPlaylistPanel(enabled) }
+    fun setShowLyricsPlaybackPanel(enabled: Boolean) = launchUpdate { repository.setShowLyricsPlaybackPanel(enabled) }
     
     fun setNavigationItems(items: List<String>) = launchUpdate { 
         repository.setNavigationItems(items.joinToString(",")) 

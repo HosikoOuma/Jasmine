@@ -162,6 +162,8 @@
     <string name="layout_customization">Интерфейс и настройки</string>
     <string name="show_playlist_panel">Панель плейлистов</string>
     <string name="show_playlist_panel_desc">Показывать плейлисты над списком треков</string>
+    <string name="show_lyrics_playback_panel">Панель управления на экране текста</string>
+    <string name="show_lyrics_playback_panel_desc">Показывать полосу перемотки и кнопки управления на экране текста</string>
     <string name="nav_bar_items">Элементы панели навигации</string>
     <string name="nav_bar_items_desc">Изменение порядка или скрытие вкладок</string>
     <string name="player_controls_order">Порядок кнопок управления</string>
@@ -245,6 +247,7 @@
     <!-- Lyrics -->
     <string name="no_lyrics_lrclib">Текст песни на LRCLIB не найден.</string>
     <string name="no_lyrics_local">Локальный текст песни не найден.</string>
+    <string name="lyrics_retry">Повторить</string>
     <string name="lyrics_follow_current">К текущему моменту</string>
 
     <!-- Navigation -->

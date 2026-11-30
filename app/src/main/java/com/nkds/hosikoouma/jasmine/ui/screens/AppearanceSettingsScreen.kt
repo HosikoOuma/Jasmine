@@ -61,7 +61,8 @@ fun AppearanceSettingsScreen(
         onSetProgressBarStyle = viewModel::setProgressBarStyle,
         onUpdateNavigationItems = viewModel::setNavigationItems,
         onUpdatePlayerControls = viewModel::setPlayerControlsOrder,
-        onSetShowPlaylistPanel = viewModel::setShowPlaylistPanel
+        onSetShowPlaylistPanel = viewModel::setShowPlaylistPanel,
+        onSetShowLyricsPlaybackPanel = viewModel::setShowLyricsPlaybackPanel
     )
 }
 
@@ -78,7 +79,8 @@ fun AppearanceSettingsContent(
     onSetProgressBarStyle: (ProgressBarStyle) -> Unit,
     onUpdateNavigationItems: (List<String>) -> Unit,
     onUpdatePlayerControls: (List<String>) -> Unit,
-    onSetShowPlaylistPanel: (Boolean) -> Unit
+    onSetShowPlaylistPanel: (Boolean) -> Unit,
+    onSetShowLyricsPlaybackPanel: (Boolean) -> Unit
 ) {
     var showThemeDialog by remember { mutableStateOf(false) }
     var showFontDialog by remember { mutableStateOf(false) }
@@ -164,6 +166,13 @@ fun AppearanceSettingsContent(
                 subtitle = stringResource(R.string.show_playlist_panel_desc),
                 checked = settings.showPlaylistPanel,
                 onCheckedChange = onSetShowPlaylistPanel
+            )
+
+            SettingsSwitchItem(
+                title = stringResource(R.string.show_lyrics_playback_panel),
+                subtitle = stringResource(R.string.show_lyrics_playback_panel_desc),
+                checked = settings.showLyricsPlaybackPanel,
+                onCheckedChange = onSetShowLyricsPlaybackPanel
             )
 
             SettingsClickableItem(

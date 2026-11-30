@@ -36,9 +36,11 @@ import com.nkds.hosikoouma.jasmine.ui.components.ToastType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -210,25 +212,33 @@ class PlayerViewModel @Inject constructor(
         _systemVolume.value = current.toFloat() / max.toFloat()
     }
 
-    fun loadLyricsForCurrentTrack() {
+    fun loadLyricsForCurrentTrack(forceReload: Boolean = false) {
         val track = _currentTrack.value ?: return
         val trackUniqueId = "${track.id}_${track.title}"
-        if (lastLoadedTrackId == trackUniqueId) return
+        if (!forceReload && lastLoadedTrackId == trackUniqueId) return
 
         lyricsJob?.cancel()
         lyricsJob = viewModelScope.launch(Dispatchers.IO) {
             _isLoadingLyrics.value = true
             _localLyrics.value = null
             _remoteLyrics.value = null
-            
-            val local = lyricsRepository.getLocalLyrics(track)
-            val remote = lyricsRepository.getRemoteLyrics(track, track.duration)
-            
-            withContext(Dispatchers.Main) {
-                lastLoadedTrackId = trackUniqueId
-                _localLyrics.value = local
-                _remoteLyrics.value = remote
-                _isLoadingLyrics.value = false
+
+            try {
+                val local = lyricsRepository.getLocalLyrics(track)
+                val remote = lyricsRepository.getRemoteLyrics(track, track.duration)
+
+                withContext(Dispatchers.Main) {
+                    lastLoadedTrackId = trackUniqueId
+                    _localLyrics.value = local
+                    _remoteLyrics.value = remote
+                }
+            } catch (e: Exception) {
+                ensureActive()
+                Log.e("PlayerViewModel", "Failed to load lyrics", e)
+            } finally {
+                if (currentCoroutineContext().isActive) {
+                    withContext(Dispatchers.Main) { _isLoadingLyrics.value = false }
+                }
             }
         }
     }

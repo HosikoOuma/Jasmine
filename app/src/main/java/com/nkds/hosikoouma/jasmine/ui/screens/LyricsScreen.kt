@@ -4,17 +4,24 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
@@ -49,18 +57,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nkds.hosikoouma.jasmine.R
+import com.nkds.hosikoouma.jasmine.core.models.ProgressBarStyle
 import com.nkds.hosikoouma.jasmine.datamodels.LyricsLine
 import com.nkds.hosikoouma.jasmine.datamodels.Track
+import com.nkds.hosikoouma.jasmine.ui.components.PlayerSeekBar
 import com.nkds.hosikoouma.jasmine.ui.components.TrackCard
 import com.nkds.hosikoouma.jasmine.ui.theme.JasmineTheme
 import com.nkds.hosikoouma.jasmine.viewmodels.PlayerViewModel
+import com.nkds.hosikoouma.jasmine.viewmodels.SettingsViewModel
 
 // --- UI State ---
 data class LyricsUiState(
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
     val progress: Long = 0,
+    val duration: Long = 0,
+    val progressStyle: ProgressBarStyle = ProgressBarStyle.STANDARD,
+    val showPlaybackPanel: Boolean = true,
     val playbackSpeed: Float = 1f,
     val localLyrics: String? = null,
     val remotePlainLyrics: String? = null,
@@ -79,7 +94,10 @@ fun LyricsScreen(
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
+    val duration by viewModel.duration.collectAsStateWithLifecycle()
     val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
+    val settingsViewModel: SettingsViewModel = viewModel()
+    val settings by settingsViewModel.settingsState.collectAsStateWithLifecycle()
     val localLyrics by viewModel.localLyrics.collectAsStateWithLifecycle()
     val remoteLyrics by viewModel.remoteLyrics.collectAsStateWithLifecycle()
     val syncedLocal by viewModel.syncedLocalLyrics.collectAsStateWithLifecycle()
@@ -97,6 +115,9 @@ fun LyricsScreen(
         currentTrack = currentTrack,
         isPlaying = isPlaying,
         progress = progress,
+        duration = duration,
+        progressStyle = settings.progressBarStyle,
+        showPlaybackPanel = settings.showLyricsPlaybackPanel,
         playbackSpeed = playbackSpeed,
         localLyrics = localLyrics,
         remotePlainLyrics = remoteLyrics?.plainLyrics,
@@ -109,7 +130,10 @@ fun LyricsScreen(
         uiState = uiState,
         onClose = onClose,
         onSeek = viewModel::seekTo,
-
+        onTogglePlayPause = viewModel::togglePlayPause,
+        onPrevious = viewModel::skipToPrevious,
+        onNext = viewModel::skipToNext,
+        onRetry = { viewModel.loadLyricsForCurrentTrack(forceReload = true) }
     )
 }
 
@@ -119,7 +143,10 @@ fun LyricsContent(
     uiState: LyricsUiState,
     onClose: () -> Unit,
     onSeek: (Long) -> Unit,
-
+    onTogglePlayPause: () -> Unit = {},
+    onPrevious: () -> Unit = {},
+    onNext: () -> Unit = {},
+    onRetry: () -> Unit = {},
 ) {
     var isLrcLibMode by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
@@ -156,7 +183,8 @@ fun LyricsContent(
             // Lyrics Area
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .weight(1f)
                     .padding(horizontal = 24.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
@@ -167,7 +195,7 @@ fun LyricsContent(
                     val currentPlain = if (isLrcLibMode) uiState.remotePlainLyrics else uiState.localLyrics
 
                     when {
-                        currentSynced != null -> {
+                        !currentSynced.isNullOrEmpty() -> {
                             SyncedLyricsView(
                                 lines = currentSynced,
                                 currentProgress = uiState.progress,
@@ -177,14 +205,177 @@ fun LyricsContent(
                                 playbackSpeed = uiState.playbackSpeed
                             )
                         }
-                        currentPlain != null -> {
+                        !currentPlain.isNullOrBlank() -> {
                             PlainLyricsView(currentPlain)
                         }
                         else -> {
                             val msg = if (isLrcLibMode) stringResource(R.string.no_lyrics_lrclib) else stringResource(R.string.no_lyrics_local)
-                            Text(msg, color = Color.Gray, modifier = Modifier.align(Alignment.Center))
+                            Column(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(msg, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                                TextButton(onClick = onRetry) {
+                                    Text(stringResource(R.string.lyrics_retry))
+                                }
+                            }
                         }
                     }
+                }
+            }
+
+            if (uiState.showPlaybackPanel) {
+                LyricsPlaybackControls(
+                    uiState = uiState,
+                    onSeek = onSeek,
+                    onPrevious = onPrevious,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onNext = onNext,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LyricsPlaybackControls(
+    uiState: LyricsUiState,
+    onSeek: (Long) -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        PlayerSeekBar(
+            progress = uiState.progress,
+            duration = uiState.duration,
+            style = uiState.progressStyle,
+            isPlaying = uiState.isPlaying,
+            onSeek = onSeek
+        )
+
+        Spacer(Modifier.height(4.dp))
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val gap = 8.dp
+            val buttonWidth = ((maxWidth - gap * 2) / 3).coerceAtLeast(1.dp)
+            val controls = listOf(
+                "previous" to onPrevious,
+                "play_pause" to onTogglePlayPause,
+                "next" to onNext
+            )
+
+            ButtonGroup(
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
+                expandedRatio = 0.16f,
+                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                controls.forEach { (control, onClick) ->
+                    customItem(
+                        buttonGroupContent = {
+                            val interactionSource = remember(control) { MutableInteractionSource() }
+                            val isPressed by interactionSource.collectIsPressedAsState()
+                            val pressScale by animateFloatAsState(
+                                targetValue = if (isPressed) 0.92f else 1f,
+                                animationSpec = spring(dampingRatio = 0.5f, stiffness = 420f),
+                                label = "lyrics${control}PressScale"
+                            )
+                            val iconRotation by animateFloatAsState(
+                                targetValue = when {
+                                    !isPressed || control == "play_pause" -> 0f
+                                    control == "previous" -> -12f
+                                    else -> 12f
+                                },
+                                animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+                                label = "lyrics${control}IconRotation"
+                            )
+                            val playCornerRadius by animateDpAsState(
+                                targetValue = if (isPressed) 22.dp else 14.dp,
+                                animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+                                label = "lyricsPlayCornerRadius"
+                            )
+                            val isPlayPause = control == "play_pause"
+                            val label = when (control) {
+                                "previous" -> stringResource(R.string.player_previous)
+                                "next" -> stringResource(R.string.player_next)
+                                else -> stringResource(if (uiState.isPlaying) R.string.player_pause else R.string.player_play)
+                            }
+                            val shape = IconButtonShapes(
+                                shape = RoundedCornerShape(if (isPlayPause) 18.dp else 16.dp),
+                                pressedShape = RoundedCornerShape(20.dp)
+                            )
+
+                            if (isPlayPause) {
+                                FilledIconButton(
+                                    onClick = onClick,
+                                    modifier = Modifier
+                                        .animateWidth(interactionSource, compressionLimit = 10.dp)
+                                        .width(buttonWidth)
+                                        .height(42.dp)
+                                        .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
+                                    interactionSource = interactionSource,
+                                    shape = RoundedCornerShape(playCornerRadius)
+                                ) {
+                                    AnimatedContent(
+                                        targetState = uiState.isPlaying,
+                                        transitionSpec = {
+                                            (fadeIn(tween(100)) + scaleIn(
+                                                animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+                                                initialScale = 0.65f
+                                            ) + slideInVertically { it / 3 }) togetherWith
+                                                (fadeOut(tween(80)) + scaleOut(targetScale = 0.7f) + slideOutVertically { -it / 4 })
+                                        },
+                                        label = "lyricsPlayPauseIcon"
+                                    ) { playing ->
+                                        Icon(
+                                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = label,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                FilledTonalIconButton(
+                                    onClick = onClick,
+                                    modifier = Modifier
+                                        .animateWidth(interactionSource, compressionLimit = 10.dp)
+                                        .width(buttonWidth)
+                                        .height(42.dp)
+                                        .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
+                                    interactionSource = interactionSource,
+                                    shapes = shape
+                                ) {
+                                    Icon(
+                                        imageVector = if (control == "previous") Icons.Rounded.SkipPrevious else Icons.Rounded.SkipNext,
+                                        contentDescription = label,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .graphicsLayer { rotationZ = iconRotation }
+                                    )
+                                }
+                            }
+                        },
+                        menuContent = { menuState ->
+                            val label = when (control) {
+                                "previous" -> stringResource(R.string.player_previous)
+                                "next" -> stringResource(R.string.player_next)
+                                else -> stringResource(if (uiState.isPlaying) R.string.player_pause else R.string.player_play)
+                            }
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = { onClick(); menuState.dismiss() }
+                            )
+                        }
+                    )
                 }
             }
         }
