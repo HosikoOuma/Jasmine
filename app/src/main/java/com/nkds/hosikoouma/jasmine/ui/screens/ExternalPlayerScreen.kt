@@ -1,15 +1,12 @@
 package com.nkds.hosikoouma.jasmine.ui.screens
 
-import android.os.Vibrator
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -20,9 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +35,7 @@ import com.nkds.hosikoouma.jasmine.core.utils.FormatUtils
 import com.nkds.hosikoouma.jasmine.core.utils.VibrationUtils
 import com.nkds.hosikoouma.jasmine.ui.components.AlbumArt
 import com.nkds.hosikoouma.jasmine.ui.components.JasmineProgressBar
+import com.nkds.hosikoouma.jasmine.ui.components.ParameterAdjustmentSheet
 import com.nkds.hosikoouma.jasmine.ui.components.PlayerBackground
 import com.nkds.hosikoouma.jasmine.ui.theme.JasmineTheme
 import com.nkds.hosikoouma.jasmine.viewmodels.SettingsViewModel
@@ -193,10 +189,24 @@ fun ExternalPlayerContent(
         }
 
         if (showSpeedSheet) {
-            ExternalParameterSheet(title = stringResource(R.string.playback_speed), value = uiState.playbackSpeed, valueRange = 0.25f..2.0f, steps = 6, icon = Icons.Rounded.Speed, onValueChange = onSetSpeed, onDismiss = { showSpeedSheet = false }, valueFormatter = { "%.2fx".format(it) })
+            ParameterAdjustmentSheet(
+                title = stringResource(R.string.playback_speed),
+                value = uiState.playbackSpeed,
+                icon = Icons.Rounded.Speed,
+                onValueChange = onSetSpeed,
+                onDismiss = { showSpeedSheet = false },
+                valueFormatter = { "%.2f×".format(it) }
+            )
         }
         if (showPitchSheet) {
-            ExternalParameterSheet(title = stringResource(R.string.playback_pitch), value = uiState.playbackPitch, valueRange = 0.5f..2.0f, steps = 5, icon = Icons.Rounded.GraphicEq, onValueChange = onSetPitch, onDismiss = { showPitchSheet = false }, valueFormatter = { "%.2f".format(it) })
+            ParameterAdjustmentSheet(
+                title = stringResource(R.string.playback_pitch),
+                value = uiState.playbackPitch,
+                icon = Icons.Rounded.GraphicEq,
+                onValueChange = onSetPitch,
+                onDismiss = { showPitchSheet = false },
+                valueFormatter = { "%.2f×".format(it) }
+            )
         }
     }
 }
@@ -277,27 +287,6 @@ private fun ExternalControlsSection(
             Icon(Icons.Rounded.GraphicEq, null, tint = if (uiState.playbackPitch != 1.0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
         }
         IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null) }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ExternalParameterSheet(
-    title: String, value: Float, valueRange: ClosedFloatingPointRange<Float>, steps: Int,
-    icon: ImageVector, onValueChange: (Float) -> Unit, onDismiss: () -> Unit, valueFormatter: (Float) -> String
-) {
-    val context = LocalContext.current
-    val vibrator = remember { context.getSystemService(Vibrator::class.java) }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(modifier = Modifier.fillMaxWidth().padding(24.dp).padding(bottom = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(16.dp)); Text(text = title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(8.dp)); Text(text = valueFormatter(value), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
-            Spacer(modifier = Modifier.height(32.dp))
-            Slider(value = value, onValueChange = { if (it != value) { VibrationUtils.tickVibrate(vibrator); onValueChange(it) } }, valueRange = valueRange, steps = steps)
-            Spacer(modifier = Modifier.height(24.dp))
-            Button(onClick = { VibrationUtils.tickVibrate(vibrator); onValueChange(1.0f) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)) { Text(stringResource(R.string.reset_to_default), fontWeight = FontWeight.Bold) }
-        }
     }
 }
 

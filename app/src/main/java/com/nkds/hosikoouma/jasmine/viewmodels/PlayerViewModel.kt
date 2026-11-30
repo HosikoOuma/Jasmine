@@ -20,11 +20,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.nkds.hosikoouma.jasmine.PlaybackService
+import com.nkds.hosikoouma.jasmine.R
 import com.nkds.hosikoouma.jasmine.core.QueuePlayer
+import com.nkds.hosikoouma.jasmine.core.ReversePlayback
 import com.nkds.hosikoouma.jasmine.core.utils.PlaybackOrder
 import com.nkds.hosikoouma.jasmine.data.*
 import com.nkds.hosikoouma.jasmine.data.telegram.TelegramStreamProxy
@@ -115,6 +118,13 @@ class PlayerViewModel @Inject constructor(
 
     private val _playbackPitch = MutableStateFlow(1.0f)
     val playbackPitch = _playbackPitch.asStateFlow()
+
+    private val _isReversed = MutableStateFlow(false)
+    val isReversed = _isReversed.asStateFlow()
+    private val _isPreparingReverse = MutableStateFlow(false)
+    val isPreparingReverse = _isPreparingReverse.asStateFlow()
+    private val _reverseError = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    val reverseError = _reverseError.asSharedFlow()
 
     private val _toastEvent = MutableSharedFlow<String>()
     val toastEvent = _toastEvent.asSharedFlow()
@@ -317,6 +327,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun updateCurrentTrack(mediaItem: MediaItem?) {
+        _isReversed.value = ReversePlayback.isReversed(mediaItem)
         if (mediaItem == null) {
             resetCurrentTrackState()
             return
@@ -371,6 +382,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun resetCurrentTrackState() {
+        _isReversed.value = false
         _currentQueueIndex.value = -1
         _currentTrack.value = null
         _isRadioMode.value = false
@@ -495,7 +507,7 @@ class PlayerViewModel @Inject constructor(
                 Uri.parse("telegram://${parts[0]}/${parts[1]}")
             } else Uri.EMPTY
         } else {
-            mediaItem.localConfiguration?.uri ?: Uri.EMPTY
+            ReversePlayback.originalUri(mediaItem) ?: Uri.EMPTY
         }
 
         return Track(
@@ -738,6 +750,38 @@ class PlayerViewModel @Inject constructor(
     fun setSystemVolume(vol: Float) { viewModelScope.launch(Dispatchers.IO) { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (vol * audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).toInt(), 0); _systemVolume.value = vol } }
     fun setPlaybackSpeed(speed: Float) { controller?.let { it.playbackParameters = PlaybackParameters(speed, it.playbackParameters.pitch) } }
     fun setPlaybackPitch(pitch: Float) { controller?.let { it.playbackParameters = PlaybackParameters(it.playbackParameters.speed, pitch) } }
+
+    fun toggleReverse() {
+        val controller = controller ?: return
+        val item = controller.currentMediaItem ?: return
+        if (_isPreparingReverse.value) return
+        _isPreparingReverse.value = true
+        try {
+            val future = controller.sendCustomCommand(
+                SessionCommand(ReversePlayback.TOGGLE_COMMAND, Bundle.EMPTY),
+                Bundle().apply { putString(ReversePlayback.MEDIA_ID, item.mediaId) }
+            )
+            future.addListener({
+                _isPreparingReverse.value = false
+                try {
+                    when (future.get().resultCode) {
+                        SessionResult.RESULT_SUCCESS -> updateCurrentTrack(controller.currentMediaItem)
+                        SessionResult.RESULT_INFO_SKIPPED -> Unit
+                        SessionResult.RESULT_ERROR_NOT_SUPPORTED -> _reverseError.tryEmit(R.string.reverse_not_supported)
+                        else -> _reverseError.tryEmit(R.string.reverse_failed)
+                    }
+                } catch (e: Exception) {
+                    Log.e("PlayerViewModel", "Reverse command failed", e)
+                    _reverseError.tryEmit(R.string.reverse_failed)
+                }
+            }, getApplication<Application>().mainExecutor)
+        } catch (e: Exception) {
+            _isPreparingReverse.value = false
+            Log.e("PlayerViewModel", "Cannot send reverse command", e)
+            _reverseError.tryEmit(R.string.reverse_failed)
+        }
+    }
+
     fun skipToNext() { controller?.seekToNext() }
     fun skipToPrevious() { val controller = controller ?: return; if (controller.currentPosition > 3000L && !_isRadioMode.value) { controller.seekTo(0L); _progress.value = 0L } else controller.seekToPrevious() }
 

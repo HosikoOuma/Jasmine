@@ -29,8 +29,11 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.nkds.hosikoouma.jasmine.core.CrossfadeManager
 import com.nkds.hosikoouma.jasmine.core.QueuePlayer
+import com.nkds.hosikoouma.jasmine.core.ReversePlayback
+import com.nkds.hosikoouma.jasmine.core.utils.PlaybackOrder
 import com.nkds.hosikoouma.jasmine.data.PlaylistDao
 import com.nkds.hosikoouma.jasmine.data.QueueTrackEntity
+import com.nkds.hosikoouma.jasmine.data.ReverseAudioPreparer
 import com.nkds.hosikoouma.jasmine.data.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
@@ -72,6 +75,9 @@ class PlaybackService : MediaSessionService() {
     
     private var saveStateJob: Job? = null
     private var saveQueueJob: Job? = null
+    private val reverseAudioPreparer by lazy { ReverseAudioPreparer(this) }
+    private var reversePreparationJob: Job? = null
+    private var reversePreparationMediaId: String? = null
 
     private val placeholderArtwork: ByteArray by lazy {
         val size = 512
@@ -104,6 +110,7 @@ class PlaybackService : MediaSessionService() {
             playerB = playerB,
             processorB = processorB,
             onPlayerSwapped = { newPlayer ->
+                cancelStaleReversePreparation(newPlayer.currentMediaItem)
                 mediaSession?.setPlayer(newPlayer)
                 saveCurrentState(immediate = true)
                 scheduleQueueSave(newPlayer)
@@ -209,6 +216,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (forwardingPlayer == crossfadeManager.getCurrentPlayer()) {
+                    cancelStaleReversePreparation(mediaItem)
                     val otherPlayer = if (forwardingPlayer == playerA) playerB else playerA
                     if (otherPlayer.isPlaying && !crossfadeManager.isCrossfading) {
                         otherPlayer.pause()
@@ -373,7 +381,7 @@ class PlaybackService : MediaSessionService() {
             artist = meta.artist?.toString() ?: "Unknown",
             album = meta.albumTitle?.toString() ?: "Unknown",
             duration = extras.getLong("duration", 0L),
-            contentUri = item.localConfiguration?.uri?.toString() ?: "",
+            contentUri = ReversePlayback.originalUri(item)?.toString() ?: "",
             albumArtUri = artworkUri,
             path = extras.getString("path", ""),
             isManual = extras.getBoolean("isManual", false),
@@ -522,6 +530,94 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(info: MediaSession.ControllerInfo) = mediaSession
 
+    private fun cancelStaleReversePreparation(item: MediaItem?) {
+        if (reversePreparationMediaId != null && reversePreparationMediaId != item?.mediaId) {
+            reversePreparationJob?.cancel()
+        }
+    }
+
+    private fun toggleReverse(mediaId: String?): ListenableFuture<SessionResult> {
+        val player = crossfadeManager.getCurrentPlayer()
+        val item = player.currentMediaItem
+        val source = item?.let(ReversePlayback::originalUri)
+        if (item == null || item.mediaId != mediaId || source == null) {
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+        }
+        if (player.isCurrentMediaItemLive || player.duration <= 0 ||
+            item.mediaMetadata.extras?.getBoolean("isRadio") == true) {
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+        }
+        if (reversePreparationJob != null) {
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+        }
+        if (ReversePlayback.isReversed(item)) {
+            applyReverseDirection(player, ReversePlayback.withDirection(item, source, reversed = false))
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        val result = SettableFuture<SessionResult>()
+        reversePreparationMediaId = item.mediaId
+        reversePreparationJob = serviceScope.launch {
+            try {
+                val file = reverseAudioPreparer.prepare(source)
+                ensureActive()
+                val activePlayer = crossfadeManager.getCurrentPlayer()
+                val activeItem = activePlayer.currentMediaItem
+                if (activeItem == null || activeItem.mediaId != item.mediaId ||
+                    ReversePlayback.originalUri(activeItem) != source || ReversePlayback.isReversed(activeItem)) {
+                    result.set(SessionResult(SessionResult.RESULT_INFO_SKIPPED))
+                } else {
+                    applyReverseDirection(
+                        activePlayer,
+                        ReversePlayback.withDirection(activeItem, Uri.fromFile(file), reversed = true)
+                    )
+                    result.set(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+            } catch (e: CancellationException) {
+                result.set(SessionResult(SessionResult.RESULT_INFO_SKIPPED))
+                throw e
+            } catch (e: Exception) {
+                Log.e("PlaybackService", "Cannot reverse track", e)
+                result.set(SessionResult(
+                    if (e is UnsupportedOperationException) SessionResult.RESULT_ERROR_NOT_SUPPORTED
+                    else SessionResult.RESULT_ERROR_IO
+                ))
+            } finally {
+                reversePreparationMediaId = null
+                reversePreparationJob = null
+            }
+        }.also { job ->
+            job.invokeOnCompletion {
+                if (reversePreparationJob === job) {
+                    reversePreparationMediaId = null
+                    reversePreparationJob = null
+                }
+                if (!result.isDone) result.set(SessionResult(SessionResult.RESULT_INFO_SKIPPED))
+            }
+        }
+        return result
+    }
+
+    private fun applyReverseDirection(player: Player, item: MediaItem) {
+        crossfadeManager.cancelActiveCrossfade()
+        val index = player.currentMediaItemIndex
+        val playWhenReady = player.playWhenReady
+        val parameters = player.playbackParameters
+        val shuffleOrder = if (player.shuffleModeEnabled) {
+            PlaybackOrder.indices(player.currentTimeline, true)
+        } else null
+        // Replace only this queue entry; keep its identity, metadata and shuffle order.
+        player.replaceMediaItem(index, item)
+        if (shuffleOrder != null && player is QueuePlayer) {
+            player.restorePlaybackOrder(true, shuffleOrder)
+        }
+        player.seekTo(index, 0L)
+        player.playbackParameters = parameters
+        player.prepare()
+        player.playWhenReady = playWhenReady
+        saveCurrentState(immediate = true)
+    }
+
     override fun onDestroy() {
         clearListener()
         saveCurrentState(immediate = true)
@@ -530,6 +626,7 @@ class PlaybackService : MediaSessionService() {
         serviceScope.cancel()
         audioManager?.abandonAudioFocusRequest(focusRequest)
         crossfadeManager.release()
+        reverseAudioPreparer.clearCache()
         mediaSession?.release()
         mediaSession = null
         super.onDestroy()
@@ -547,6 +644,7 @@ class PlaybackService : MediaSessionService() {
                 .add(Player.COMMAND_SET_REPEAT_MODE).add(Player.COMMAND_SET_SHUFFLE_MODE).build()
             val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                 .add(SessionCommand(QueuePlayer.MOVE_QUEUE_ITEM, android.os.Bundle.EMPTY))
+                .add(SessionCommand(ReversePlayback.TOGGLE_COMMAND, android.os.Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(s)
                 .setAvailablePlayerCommands(pCmds)
@@ -555,6 +653,9 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onCustomCommand(s: MediaSession, c: MediaSession.ControllerInfo, command: SessionCommand, args: android.os.Bundle): ListenableFuture<SessionResult> {
+            if (command.customAction == ReversePlayback.TOGGLE_COMMAND) {
+                return toggleReverse(args.getString(ReversePlayback.MEDIA_ID))
+            }
             if (command.customAction != QueuePlayer.MOVE_QUEUE_ITEM) {
                 return super.onCustomCommand(s, c, command, args)
             }

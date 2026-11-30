@@ -1,7 +1,6 @@
 package com.nkds.hosikoouma.jasmine.ui.screens
 
 import android.app.Activity
-import android.os.Vibrator
 import android.widget.Toast
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,8 +18,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
@@ -90,6 +88,8 @@ data class PlayerUiState(
     val progressStyle: ProgressBarStyle = ProgressBarStyle.STANDARD,
     val playbackSpeed: Float = 1f,
     val playbackPitch: Float = 1f,
+    val isReversed: Boolean = false,
+    val isPreparingReverse: Boolean = false,
     val playlist: List<Track> = emptyList(),
     val currentQueueIndex: Int = 0,
     val sourceName: String? = null,
@@ -120,9 +120,18 @@ fun PlayerScreen(
     val systemVolume by viewModel.systemVolume.collectAsStateWithLifecycle()
     val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
     val playbackPitch by viewModel.playbackPitch.collectAsStateWithLifecycle()
+    val isReversed by viewModel.isReversed.collectAsStateWithLifecycle()
+    val isPreparingReverse by viewModel.isPreparingReverse.collectAsStateWithLifecycle()
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
     val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
     val currentSource by viewModel.currentSource.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    LaunchedEffect(viewModel, context) {
+        viewModel.reverseError.collect { message ->
+            Toast.makeText(context, context.getString(message), Toast.LENGTH_LONG).show()
+        }
+    }
 
     val settingsViewModel: SettingsViewModel = viewModel()
     val settings by settingsViewModel.settingsState.collectAsStateWithLifecycle()
@@ -139,6 +148,8 @@ fun PlayerScreen(
         progressStyle = settings.progressBarStyle,
         playbackSpeed = playbackSpeed,
         playbackPitch = playbackPitch,
+        isReversed = isReversed,
+        isPreparingReverse = isPreparingReverse,
         playlist = playlist,
         currentQueueIndex = currentQueueIndex,
         sourceName = currentSource,
@@ -161,6 +172,7 @@ fun PlayerScreen(
         onSetSystemVolume = viewModel::setSystemVolume,
         onSetPlaybackSpeed = viewModel::setPlaybackSpeed,
         onSetPlaybackPitch = viewModel::setPlaybackPitch,
+        onToggleReverse = viewModel::toggleReverse,
         onAddToQueue = { viewModel.addToQueue(it, showToast = true) },
         onPrepareForDeletion = viewModel::prepareForDeletion,
         onDeleteTracks = trackViewModel::deleteTracks,
@@ -206,7 +218,8 @@ fun PlayerContent(
     queueScreen: @Composable (onClose: () -> Unit) -> Unit = {},
     lyricsScreen: @Composable (onClose: () -> Unit) -> Unit = {},
     trackViewModel: TrackViewModel? = null,
-    playerTransitionState: PlayerTransitionState? = null
+    playerTransitionState: PlayerTransitionState? = null,
+    onToggleReverse: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -615,6 +628,22 @@ fun PlayerContent(
                         }
                         item {
                             ActionCard(
+                                icon = Icons.AutoMirrored.Rounded.Undo,
+                                label = stringResource(
+                                    when {
+                                        uiState.isPreparingReverse -> R.string.reverse_preparing
+                                        uiState.isReversed -> R.string.reverse_enabled
+                                        else -> R.string.reverse_track
+                                    }
+                                ),
+                                onClick = onToggleReverse,
+                                enabled = uiState.currentTrack != null && uiState.duration > 0 && !uiState.isPreparingReverse,
+                                isActive = uiState.isReversed,
+                                isLoading = uiState.isPreparingReverse
+                            )
+                        }
+                        item {
+                            ActionCard(
                                 icon = Icons.Rounded.Album,
                                 label = stringResource(R.string.album),
                                 onClick = {
@@ -704,13 +733,10 @@ fun PlayerContent(
             ParameterAdjustmentSheet(
                 title = stringResource(R.string.playback_speed),
                 value = uiState.playbackSpeed,
-                valueRange = 0.25f..2.0f,
-                steps = 6,
                 icon = Icons.Rounded.Speed,
                 onValueChange = onSetPlaybackSpeed,
-                onReset = { onSetPlaybackSpeed(1.0f) },
                 onDismiss = { showSpeedSheet = false },
-                valueFormatter = { "%.2fx".format(it) }
+                valueFormatter = { "%.2f×".format(it) }
             )
         }
 
@@ -718,13 +744,10 @@ fun PlayerContent(
             ParameterAdjustmentSheet(
                 title = stringResource(R.string.playback_pitch),
                 value = uiState.playbackPitch,
-                valueRange = 0.5f..2.0f,
-                steps = 5,
                 icon = Icons.Rounded.GraphicEq,
                 onValueChange = onSetPlaybackPitch,
-                onReset = { onSetPlaybackPitch(1.0f) },
                 onDismiss = { showPitchSheet = false },
-                valueFormatter = { "%.2f".format(it) }
+                valueFormatter = { "%.2f×".format(it) }
             )
         }
 
@@ -1056,142 +1079,38 @@ fun BottomActionsSection(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ParameterAdjustmentSheet(
-    title: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    steps: Int,
-    icon: ImageVector,
-    onValueChange: (Float) -> Unit,
-    onReset: () -> Unit,
-    onDismiss: () -> Unit,
-    valueFormatter: (Float) -> String
-) {
-    val context = LocalContext.current
-    val vibrator = remember { context.getSystemService(Vibrator::class.java) }
-    
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp)
-                .padding(bottom = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(48.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = valueFormatter(value),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.ExtraBold
-            )
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            Slider(
-                value = value,
-                onValueChange = {
-                    if (it != value) {
-                        VibrationUtils.tickVibrate(vibrator)
-                        onValueChange(it)
-                    }
-                },
-                valueRange = valueRange,
-                steps = steps,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val presets = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
-                presets.forEach { preset ->
-                    if (preset in valueRange) {
-                        FilterChip(
-                            selected = value == preset,
-                            onClick = {
-                                if (value != preset) {
-                                    VibrationUtils.tickVibrate(vibrator)
-                                    onValueChange(preset)
-                                }
-                            },
-                            label = { Text(valueFormatter(preset)) },
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Button(
-                onClick = {
-                    VibrationUtils.tickVibrate(vibrator)
-                    onReset()
-                },
-                modifier = Modifier.fillMaxWidth().height(56.dp).bouncingClickable { onReset() },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                )
-            ) {
-                Text(stringResource(R.string.reset_to_default), fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ActionCard(
     icon: ImageVector,
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    isActive: Boolean = false,
+    isLoading: Boolean = false
 ) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .bouncingClickable(onClick = onClick),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
+            .bouncingClickable(enabled = enabled, onClick = onClick),
+        color = if (isActive) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
         shape = RoundedCornerShape(20.dp)
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
-            )
+            if (isLoading) {
+                LoadingIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.primary)
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = label,
