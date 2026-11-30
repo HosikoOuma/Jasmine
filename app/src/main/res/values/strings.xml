@@ -160,6 +160,8 @@
     <string name="progress_bar_style">Progress Bar Style</string>
     <string name="palette_style">Palette Style</string>
     <string name="layout_customization">Layout &amp; Customization</string>
+    <string name="show_playlist_panel">Playlist Panel</string>
+    <string name="show_playlist_panel_desc">Show playlists above the track list</string>
     <string name="nav_bar_items">Navigation Bar Items</string>
     <string name="nav_bar_items_desc">Reorder or hide navigation tabs</string>
     <string name="player_controls_order">Player Controls Order</string>

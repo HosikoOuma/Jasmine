@@ -29,6 +29,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val USE_ALBUM_ART_COLOR = booleanPreferencesKey("use_album_art_color")
         val SEED_COLOR = intPreferencesKey("seed_color")
+        val SHOW_PLAYLIST_PANEL = booleanPreferencesKey("show_playlist_panel")
         
         val BLACKLISTED_FOLDERS = stringSetPreferencesKey("blacklisted_folders")
         val PLAYLISTS_GRID_VIEW = booleanPreferencesKey("playlists_grid_view")
@@ -73,6 +74,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     val useDynamicColor: Flow<Boolean> = context.dataStore.data.map { it[USE_DYNAMIC_COLOR] ?: true }
     val useAlbumArtColor: Flow<Boolean> = context.dataStore.data.map { it[USE_ALBUM_ART_COLOR] ?: true }
     val seedColor: Flow<Int> = context.dataStore.data.map { it[SEED_COLOR] ?: 0xFF6750A4.toInt() }
+    val showPlaylistPanel: Flow<Boolean> = context.dataStore.data.map { it[SHOW_PLAYLIST_PANEL] ?: true }
     
     val blacklistedFolders: Flow<Set<String>> = context.dataStore.data.map { it[BLACKLISTED_FOLDERS] ?: emptySet() }
     val isPlaylistsGridView: Flow<Boolean> = context.dataStore.data.map { it[PLAYLISTS_GRID_VIEW] ?: false }
@@ -117,6 +119,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
     suspend fun setUseDynamicColor(enabled: Boolean) = context.dataStore.edit { it[USE_DYNAMIC_COLOR] = enabled }
     suspend fun setUseAlbumArtColor(enabled: Boolean) = context.dataStore.edit { it[USE_ALBUM_ART_COLOR] = enabled }
     suspend fun setSeedColor(color: Int) = context.dataStore.edit { it[SEED_COLOR] = color }
+    suspend fun setShowPlaylistPanel(enabled: Boolean) = context.dataStore.edit { it[SHOW_PLAYLIST_PANEL] = enabled }
     
     suspend fun setNavigationItems(items: String) = context.dataStore.edit { it[NAVIGATION_ITEMS] = items }
     

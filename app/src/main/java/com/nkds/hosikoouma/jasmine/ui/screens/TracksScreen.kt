@@ -32,16 +32,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nkds.hosikoouma.jasmine.R
 import com.nkds.hosikoouma.jasmine.core.utils.VibrationUtils
 import com.nkds.hosikoouma.jasmine.datamodels.Track
 import com.nkds.hosikoouma.jasmine.ui.components.ExpressiveRefreshIndicator
+import com.nkds.hosikoouma.jasmine.ui.components.PlaylistCarousel
 import com.nkds.hosikoouma.jasmine.ui.components.SwipeableTrackCard
 import com.nkds.hosikoouma.jasmine.ui.components.simpleVerticalScrollbar
 import com.nkds.hosikoouma.jasmine.ui.components.vibrateClick
 import com.nkds.hosikoouma.jasmine.ui.theme.JasmineTheme
 import com.nkds.hosikoouma.jasmine.viewmodels.PlayerViewModel
+import com.nkds.hosikoouma.jasmine.viewmodels.SettingsViewModel
 import com.nkds.hosikoouma.jasmine.viewmodels.TrackViewModel
 
 // --- UI State ---
@@ -64,9 +67,13 @@ fun TracksScreen(
     playerViewModel: PlayerViewModel,
     onNavigateToPlayer: () -> Unit,
     selectedTracks: Set<Track>,
-    onToggleTrackSelection: (Track) -> Unit
+    onToggleTrackSelection: (Track) -> Unit,
+    onPlaylistClick: (Long) -> Unit,
+    settingsViewModel: SettingsViewModel = hiltViewModel()
 ) {
+    val settings by settingsViewModel.settingsState.collectAsStateWithLifecycle()
     val isFavoritesMode by trackViewModel.isFavoritesMode.collectAsStateWithLifecycle()
+    val playlists by trackViewModel.playlists.collectAsStateWithLifecycle()
     
     val tracks by if (isFavoritesMode) {
         trackViewModel.favoriteTracks.collectAsStateWithLifecycle()
@@ -124,7 +131,16 @@ fun TracksScreen(
                 playerViewModel.shuffleAndPlay(uiState.tracks)
                 onNavigateToPlayer()
             }
-        }
+        },
+        playlistHeader = if (settings.isLoaded && settings.showPlaylistPanel && playlists.isNotEmpty() && selectedTracks.isEmpty()) {
+            {
+                PlaylistCarousel(
+                    playlists = playlists,
+                    trackViewModel = trackViewModel,
+                    onPlaylistClick = onPlaylistClick
+                )
+            }
+        } else null
     )
 }
 
@@ -138,7 +154,8 @@ fun TracksContent(
     onTrackClick: (Int) -> Unit,
     onTrackLongClick: (Track) -> Unit,
     onSwipeAction: (Track) -> Unit,
-    onShufflePlay: () -> Unit
+    onShufflePlay: () -> Unit,
+    playlistHeader: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
@@ -148,6 +165,12 @@ fun TracksContent(
 
     LaunchedEffect(uiState.isFavoritesMode) { listState.scrollToItem(0) }
     LaunchedEffect(uiState.searchQuery) { if (uiState.searchQuery.isNotEmpty()) listState.scrollToItem(0) }
+    LaunchedEffect(playlistHeader != null) {
+        // Playlists may load after tracks, shifting the first track to index 1.
+        if (playlistHeader != null && listState.firstVisibleItemIndex <= 1) {
+            listState.requestScrollToItem(0)
+        }
+    }
 
     PullToRefreshBox(
         isRefreshing = uiState.isRefreshing,
@@ -172,15 +195,25 @@ fun TracksContent(
             label = "tracksContentTransition"
         ) { (isLoaded, isEmpty, isFav) ->
             Box(modifier = Modifier.fillMaxSize()) {
-                if (!isLoaded && isEmpty) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        LoadingIndicator()
-                    }
-                } else if (isEmpty) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(if (uiState.searchQuery.isEmpty()) {
-                            if (isFav) stringResource(R.string.no_favorites) else stringResource(R.string.no_tracks)
-                        } else stringResource(R.string.nothing_found))
+                if (isEmpty) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (playlistHeader != null) {
+                            Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 70.dp)) {
+                                playlistHeader()
+                            }
+                        }
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!isLoaded) {
+                                LoadingIndicator()
+                            } else {
+                                Text(if (uiState.searchQuery.isEmpty()) {
+                                    if (isFav) stringResource(R.string.no_favorites) else stringResource(R.string.no_tracks)
+                                } else stringResource(R.string.nothing_found))
+                            }
+                        }
                     }
                 } else {
                     LazyColumn(
@@ -191,6 +224,11 @@ fun TracksContent(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 70.dp, bottom = 200.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (playlistHeader != null) {
+                            item(key = "playlists", contentType = "playlists") {
+                                playlistHeader()
+                            }
+                        }
                         itemsIndexed(
                             items = uiState.tracks,
                             key = { _, track -> track.id },

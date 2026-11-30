@@ -64,7 +64,8 @@ fun JasmineNavHost(
                 playerViewModel = playerViewModel,
                 onNavigateToPlayer = onNavigateToPlayer,
                 selectedTracks = selectedTracks,
-                onToggleTrackSelection = onToggleTrackSelection
+                onToggleTrackSelection = onToggleTrackSelection,
+                onPlaylistClick = { id -> navController.navigate("playlist_detail/$id") }
             ) 
         }
         composable(Screen.Radio.route) {

@@ -60,7 +60,8 @@ fun AppearanceSettingsScreen(
         onSetAppFontFamily = viewModel::setAppFontFamily,
         onSetProgressBarStyle = viewModel::setProgressBarStyle,
         onUpdateNavigationItems = viewModel::setNavigationItems,
-        onUpdatePlayerControls = viewModel::setPlayerControlsOrder
+        onUpdatePlayerControls = viewModel::setPlayerControlsOrder,
+        onSetShowPlaylistPanel = viewModel::setShowPlaylistPanel
     )
 }
 
@@ -76,7 +77,8 @@ fun AppearanceSettingsContent(
     onSetAppFontFamily: (AppFontFamily) -> Unit,
     onSetProgressBarStyle: (ProgressBarStyle) -> Unit,
     onUpdateNavigationItems: (List<String>) -> Unit,
-    onUpdatePlayerControls: (List<String>) -> Unit
+    onUpdatePlayerControls: (List<String>) -> Unit,
+    onSetShowPlaylistPanel: (Boolean) -> Unit
 ) {
     var showThemeDialog by remember { mutableStateOf(false) }
     var showFontDialog by remember { mutableStateOf(false) }
@@ -155,6 +157,13 @@ fun AppearanceSettingsContent(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
+            )
+
+            SettingsSwitchItem(
+                title = stringResource(R.string.show_playlist_panel),
+                subtitle = stringResource(R.string.show_playlist_panel_desc),
+                checked = settings.showPlaylistPanel,
+                onCheckedChange = onSetShowPlaylistPanel
             )
 
             SettingsClickableItem(
